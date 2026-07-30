@@ -344,7 +344,7 @@ export default function Dashboard() {
       });
       setAuthLoading(false);
       if (error) setAuthError(error.message);
-      else setAuthMessage("Enviamos um link seguro. Abra-o neste celular para criar uma nova senha.");
+      else setAuthMessage("Enviamos um link seguro. Abra-o neste dispositivo para criar uma nova senha.");
       return;
     }
     const result = authMode === "login"
