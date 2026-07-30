@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
-import { isSupabaseConfigured, supabase } from "../src/lib/supabase";
+import { supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -9,19 +9,6 @@ import {
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
-
-const chartData = [
-  { name: "Jan", value: 14500 }, { name: "Fev", value: 15800 },
-  { name: "Mar", value: 15100 }, { name: "Abr", value: 17400 },
-  { name: "Mai", value: 16800 }, { name: "Jun", value: 19200 }
-];
-
-const transactions = [
-  { icon: "🛒", name: "Supermercado Verde", category: "Alimentação", date: "Hoje, 12:42", value: -184.32, color: "#edf7ef" },
-  { icon: "💼", name: "Salário", category: "Receita", date: "Hoje, 08:15", value: 6250, color: "#eef5ff" },
-  { icon: "🚗", name: "Posto Avenida", category: "Transporte", date: "Ontem, 19:20", value: -250, color: "#fff4e6" },
-  { icon: "🎬", name: "Streamplay", category: "Assinaturas", date: "Ontem, 08:00", value: -39.9, color: "#f4efff" }
-];
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
 
@@ -121,11 +108,15 @@ function understandFinancialEntry(message) {
 export default function Dashboard() {
   const [authenticated, setAuthenticated] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
+  const [profile, setProfile] = useState(null);
+  const [profileName, setProfileName] = useState("");
+  const [profileSaving, setProfileSaving] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
   const [newPassword, setNewPassword] = useState("");
   const [authError, setAuthError] = useState("");
+  const [authMessage, setAuthMessage] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [hidden, setHidden] = useState(false);
   const [period, setPeriod] = useState("Este mês");
@@ -134,7 +125,7 @@ export default function Dashboard() {
   const [input, setInput] = useState("");
   const [pendingEntry, setPendingEntry] = useState(null);
   const [messages, setMessages] = useState([
-    { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
+    { from: "ai", text: "Olá! Posso registrar receitas e despesas ou responder perguntas usando somente os dados reais da sua conta." }
   ]);
   const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [] });
   const [dataLoading, setDataLoading] = useState(false);
@@ -215,15 +206,22 @@ export default function Dashboard() {
       }
       const accessToken = params.get("access_token");
       const refreshToken = params.get("refresh_token");
-      if (!accessToken || !refreshToken) {
+      const authorizationCode = params.get("code");
+      let sessionError = null;
+      if (authorizationCode) {
+        const result = await supabase.auth.exchangeCodeForSession(authorizationCode);
+        sessionError = result.error;
+      } else if (accessToken && refreshToken) {
+        const result = await supabase.auth.setSession({
+          access_token: accessToken,
+          refresh_token: refreshToken
+        });
+        sessionError = result.error;
+      } else {
         setAuthError("O link de confirmação é inválido ou expirou. Solicite um novo e-mail.");
         return;
       }
-      const { error } = await supabase.auth.setSession({
-        access_token: accessToken,
-        refresh_token: refreshToken
-      });
-      if (error) {
+      if (sessionError) {
         setAuthError("Não foi possível confirmar o e-mail. Solicite um novo link.");
         return;
       }
@@ -255,7 +253,7 @@ export default function Dashboard() {
     let mounted = true;
     const loadFinancialData = async () => {
       setDataLoading(true);
-      const [accounts, entries, goals, obligations, income, imports, plans, installments] = await Promise.all([
+      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
@@ -263,7 +261,8 @@ export default function Dashboard() {
         supabase.from("income_profiles").select("*").maybeSingle(),
         supabase.from("bank_imports").select("*").order("imported_at", { ascending: false }).limit(10),
         supabase.from("installment_plans").select("*").order("created_at", { ascending: false }),
-        supabase.from("installments").select("*").order("due_date")
+        supabase.from("installments").select("*").order("due_date"),
+        supabase.from("profiles").select("*").maybeSingle()
       ]);
       if (mounted) {
         setLiveData({
@@ -276,6 +275,9 @@ export default function Dashboard() {
           installments: installments.data || []
         });
         setIncomeProfile(income.data || null);
+        setProfile(profileResult.data || null);
+        setProfileName(profileResult.data?.display_name || "");
+        setOnboarded(Boolean(profileResult.data));
         if (income.data) setIncomeForm({
           employment_type: income.data.employment_type,
           gross_salary: String(income.data.gross_salary),
@@ -302,6 +304,7 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "bank_imports" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "installment_plans" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "installments" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, loadFinancialData)
       .subscribe();
     return () => { mounted = false; supabase.removeChannel(realtime); };
   }, [authenticated, dataVersion]);
@@ -313,19 +316,19 @@ export default function Dashboard() {
       return;
     }
     setAuthError("");
-    if (!isSupabaseConfigured) {
-      setAuthenticated(true);
+    setAuthMessage("");
+    if (!supabase) {
+      setAuthError("O serviço de autenticação não está configurado. Nenhum acesso de demonstração é permitido.");
       return;
     }
     setAuthLoading(true);
     if (authMode === "recovery") {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: AUTH_CALLBACK_URL
+        redirectTo: `${AUTH_CALLBACK_URL}?type=recovery`
       });
       setAuthLoading(false);
-      setAuthError(error
-        ? error.message
-        : "Enviamos um link seguro para você criar uma nova senha.");
+      if (error) setAuthError(error.message);
+      else setAuthMessage("Enviamos um link seguro. Abra-o neste celular para criar uma nova senha.");
       return;
     }
     const result = authMode === "login"
@@ -341,7 +344,7 @@ export default function Dashboard() {
       return;
     }
     if (authMode === "signup" && !result.data.session) {
-      setAuthError("Conta criada. Confirme o e-mail para entrar com segurança.");
+      setAuthMessage("Conta criada. Confirme o e-mail para entrar com segurança.");
       return;
     }
     setAuthenticated(true);
@@ -382,6 +385,32 @@ export default function Dashboard() {
     }
     setIncomeProfile(data);
     setNotice("Renda e benefícios atualizados com segurança.");
+  };
+
+  const saveUserProfile = async () => {
+    const displayName = profileName.trim();
+    if (displayName.length < 2) {
+      setNotice("Informe seu nome com pelo menos 2 caracteres.");
+      return;
+    }
+    setProfileSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) {
+      setProfileSaving(false);
+      setAuthError("Sua sessão expirou. Entre novamente.");
+      return;
+    }
+    const { data, error } = await supabase.from("profiles").upsert({
+      user_id: userData.user.id, display_name: displayName, updated_at: new Date().toISOString()
+    }, { onConflict: "user_id" }).select().single();
+    setProfileSaving(false);
+    if (error) {
+      setNotice("Não foi possível salvar seu perfil.");
+      return;
+    }
+    setProfile(data);
+    setOnboarded(true);
+    setNotice("Perfil atualizado com segurança.");
   };
 
   const importBankStatement = async (event) => {
@@ -539,11 +568,11 @@ export default function Dashboard() {
               <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
             </>}
             {authError && <div className="auth-error">{authError}</div>}
+            {authMessage && <div className="auth-message">{authMessage}</div>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
-            {authMode === "login" && <button className="biometric" type="button" onClick={()=>setAuthenticated(true)}><Fingerprint size={21}/> Entrar com biometria <small>demonstração</small></button>}
             <div className="auth-divider"><span>ou</span></div>
             <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
-            <small className="privacy-note"><ShieldCheck size={13}/> Este MVP usa dados demonstrativos. A autenticação de produção será validada exclusivamente no servidor.</small>
+            <small className="privacy-note"><ShieldCheck size={13}/> O acesso só é liberado após uma sessão válida do Supabase Auth.</small>
           </form>
         </section>
       </main>
@@ -566,7 +595,7 @@ export default function Dashboard() {
         <section className="onboarding-hero">
           <p className="eyebrow">CLAREZA PARA ESCOLHER MELHOR</p>
           <h1>Enxergue seu presente.<br/>Construa o que vem depois.</h1>
-          <p className="onboarding-subtitle">A Nexo reúne suas finanças, encontra padrões e transforma dados em decisões práticas — no aplicativo ou pelo WhatsApp.</p>
+          <p className="onboarding-subtitle">A Nexo reúne os dados que você cadastrar e transforma registros reais em decisões práticas pelo chat do aplicativo.</p>
         </section>
         <section className="feature-grid">
           {features.map(({icon: Icon, color, title, text}, index) => (
@@ -577,7 +606,10 @@ export default function Dashboard() {
           ))}
         </section>
         <section className="onboarding-actions">
-          <button onClick={()=>setOnboarded(true)}>Ver meu panorama financeiro <ChevronRight size={18}/></button>
+          <label className="profile-name-field">Como você quer ser chamado?
+            <input value={profileName} onChange={(event)=>setProfileName(event.target.value)} placeholder="Seu nome" maxLength="120"/>
+          </label>
+          <button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando perfil..." : "Criar meu perfil"} <ChevronRight size={18}/></button>
           <small>Você escolhe quais informações cadastrar e pode apagar seus dados quando quiser.</small>
         </section>
       </main>
@@ -612,6 +644,20 @@ export default function Dashboard() {
   const totalBenefits = transportRequired + mealBenefit
     + Number(incomeProfile?.food_benefit_monthly || 0)
     + Number(incomeProfile?.other_benefits_monthly || 0);
+  const savedThisMonth = income - expenses;
+  const savingsRate = income > 0 ? Math.max(0, Math.round(savedThisMonth / income * 100)) : 0;
+  const chartData = Array.from({ length: 6 }, (_, offset) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
+    const entries = liveData.transactions.filter((entry) => {
+      const occurred = new Date(entry.occurred_at);
+      return occurred.getMonth() === date.getMonth() && occurred.getFullYear() === date.getFullYear();
+    });
+    const value = entries.reduce((sum, entry) =>
+      sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
+    return { name: date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""), value };
+  });
+  const displayName = profile?.display_name || "Usuário";
+  const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
 
   return (
     <main className="app-shell">
@@ -636,15 +682,15 @@ export default function Dashboard() {
         </div>
         <button className={active === "Configurações" ? "nav-item active" : "nav-item"} onClick={() => setActive("Configurações")}><Settings size={19}/><span>Configurações</span></button>
         <div className="profile">
-          <div className="avatar">AM</div>
-          <div><b>Ana Martins</b><small>Plano Essencial</small></div>
+          <div className="avatar">{initials}</div>
+          <div><b>{displayName}</b><small>Conta pessoal</small></div>
           <MoreHorizontal size={18}/>
         </div>
       </aside>
 
       <section className="content">
         <header>
-          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui está o resumo da sua vida financeira." : "Dados protegidos e atualizados na sua conta."}</p></div>
+          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
             <button className="icon-btn"><Search size={19}/></button>
             <button className="icon-btn notification"><Bell size={19}/><i/></button>
@@ -659,7 +705,7 @@ export default function Dashboard() {
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
             <h2>{displayMoney(balance)}</h2>
-            <span className="positive"><TrendingUp size={15}/> 8,4%</span><span className="muted"> nos últimos 30 dias</span>
+            <span className="muted">Calculado pelas contas cadastradas</span>
           </div>
           <div className="balance-breakdown">
             <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(balance)}</b></div>
@@ -670,7 +716,7 @@ export default function Dashboard() {
 
         <div className="grid">
           <section className="panel chart-panel">
-            <div className="panel-head"><div><h3>Evolução do patrimônio</h3><p>Últimos 6 meses</p></div><button><MoreHorizontal/></button></div>
+            <div className="panel-head"><div><h3>Fluxo financeiro mensal</h3><p>Receitas menos despesas nos últimos 6 meses</p></div><button><MoreHorizontal/></button></div>
             <div className="chart-wrap">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData} margin={{ top: 15, right: 5, bottom: 0, left: 5 }}>
@@ -685,14 +731,14 @@ export default function Dashboard() {
           </section>
 
           <section className="panel month-panel">
-            <div className="panel-head"><div><h3>Resumo do mês</h3><p>Julho de 2026</p></div><button><MoreHorizontal/></button></div>
+            <div className="panel-head"><div><h3>Resumo do mês</h3><p>{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</p></div><button><MoreHorizontal/></button></div>
             <div className="income-row">
               <div><span className="money-icon incoming"><ArrowDownLeft size={18}/></span><p>Receitas</p><b>{displayMoney(income)}</b></div>
               <div><span className="money-icon outgoing"><ArrowUpRight size={18}/></span><p>Despesas</p><b>{displayMoney(expenses)}</b></div>
             </div>
-            <div className="economy"><div><p>Você economizou</p><b>{displayMoney(2615.2)}</b></div><div className="donut"><span>33%</span></div></div>
-            <div className="progress"><i/></div>
-            <small>33% da sua renda foi guardada este mês</small>
+            <div className="economy"><div><p>Resultado do mês</p><b>{displayMoney(savedThisMonth)}</b></div><div className="donut" style={{background:`conic-gradient(var(--green) ${savingsRate}%,#edf2ef 0)`}}><span>{savingsRate}%</span></div></div>
+            <div className="progress"><i style={{width:`${Math.min(100,savingsRate)}%`}}/></div>
+            <small>{income > 0 ? `${savingsRate}% da renda permaneceu disponível` : "Cadastre receitas para calcular sua economia"}</small>
           </section>
         </div>
 
@@ -711,22 +757,17 @@ export default function Dashboard() {
 
           <section className="panel goals">
             <div className="panel-head"><div><h3>Suas metas</h3><p>Continue no caminho certo</p></div><button className="round-plus"><Plus size={17}/></button></div>
-            <div className="goal">
-              <div className="goal-top"><span className="goal-icon">✈️</span><div><b>Viagem para o Chile</b><small>Até dez. de 2026</small></div><strong>68%</strong></div>
-              <div className="progress goal-progress"><i/></div>
-              <div className="goal-values"><span>{displayMoney(6800)}</span><span>de {displayMoney(10000)}</span></div>
-            </div>
-            <div className="goal">
-              <div className="goal-top"><span className="goal-icon purple">🛟</span><div><b>Reserva de emergência</b><small>Meta de 6 meses</small></div><strong>42%</strong></div>
-              <div className="progress goal-progress purple-bar"><i/></div>
-              <div className="goal-values"><span>{displayMoney(12600)}</span><span>de {displayMoney(30000)}</span></div>
-            </div>
+            {liveData.goals.slice(0,2).map((goal) => {
+              const progress = Math.min(100, Math.round(Number(goal.current_amount) / Number(goal.target_amount) * 100));
+              return <div className="goal" key={goal.id}><div className="goal-top"><span className="goal-icon">🎯</span><div><b>{goal.title}</b><small>{goal.target_date ? new Date(`${goal.target_date}T12:00:00`).toLocaleDateString("pt-BR") : "Sem prazo"}</small></div><strong>{progress}%</strong></div><div className="progress goal-progress dynamic-progress"><i style={{width:`${progress}%`}}/></div><div className="goal-values"><span>{displayMoney(Number(goal.current_amount))}</span><span>de {displayMoney(Number(goal.target_amount))}</span></div></div>;
+            })}
+            {!dataLoading && liveData.goals.length === 0 && <div className="empty-state">Nenhuma meta real cadastrada.</div>}
           </section>
         </div>
 
         <div className="insight">
           <div className="insight-icon"><Bot size={22}/></div>
-          <div><span>INSIGHT DA NEXO IA</span><b>Seus gastos com delivery caíram 24% este mês.</b><p>Isso representa uma economia de R$ 186. Que tal direcionar esse valor para sua meta de viagem?</p></div>
+          <div><span>NEXO IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
           <button onClick={() => setChat(true)}>Ver sugestão <ChevronRight size={16}/></button>
           <button className="close-insight"><X size={17}/></button>
         </div>
@@ -838,9 +879,10 @@ export default function Dashboard() {
             </div>
           </div>}
           {active === "Configurações" && <div className="settings-grid">
+            <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
-            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={()=>supabase.auth.signOut()}>Sair da conta</button></div></article>
+            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={async()=>{await supabase.auth.signOut();setProfile(null);setOnboarded(false)}}>Sair da conta</button></div></article>
           </div>}
         </section>}
       </section>
@@ -855,7 +897,7 @@ export default function Dashboard() {
             <button onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">
-            <div className="whatsapp-note">Experiência integrada ao WhatsApp</div>
+            <div className="whatsapp-note">Chat seguro dentro do aplicativo</div>
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>09:{42+i}</small></div>)}
             <div className="quick-replies">
               {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
