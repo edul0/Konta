@@ -3,7 +3,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, ChevronDown, ChevronRight,
   CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   MessageCircle, MoreHorizontal, PiggyBank, Plus, Search, Send, Settings,
-  Sparkles, Target, TrendingUp, Wallet, X
+  ShieldCheck, Sparkles, Target, TrendingUp, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 
@@ -80,6 +80,7 @@ export default function Dashboard() {
           </div>
         </header>
 
+        <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · dados demonstrativos</span><b>Open Finance seguro</b></div>
         <div className="balance-card">
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>

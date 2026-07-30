@@ -1,0 +1,7 @@
+{
+  "appId": "br.com.nexo.financas",
+  "appName": "Nexo Finanças",
+  "webDir": "dist",
+  "server": { "androidScheme": "https" },
+  "android": { "allowMixedContent": false }
+}
