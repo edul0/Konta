@@ -46,10 +46,19 @@ export default function Dashboard() {
   const [dataLoading, setDataLoading] = useState(false);
 
   const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
-  const send = (text = input) => {
+  const send = async (text = input) => {
     if (!text.trim()) return;
-    setMessages((m) => [...m, { from: "user", text }, { from: "ai", text: "Recebi sua pergunta. A IA real será ativada assim que a chave segura do modelo estiver configurada no backend; até lá, não vou inventar respostas sobre seu dinheiro." }]);
+    setMessages((m) => [...m, { from: "user", text }]);
     setInput("");
+    if (!supabase) {
+      setMessages((m) => [...m, { from: "ai", text: "Conecte sua conta para consultar seus dados financeiros." }]);
+      return;
+    }
+    const { data, error } = await supabase.functions.invoke("financial-ai", { body: { question: text } });
+    const reply = error
+      ? "A IA ainda não está disponível. Configure a chave gratuita do Gemini no backend para ativá-la."
+      : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
+    setMessages((m) => [...m, { from: "ai", text: reply }]);
   };
 
   useEffect(() => {
