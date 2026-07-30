@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
+import { Capacitor } from "@capacitor/core";
 import { supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -11,6 +12,12 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
+const getAuthCallbackUrl = (recovery = false) => {
+  const base = Capacitor.isNativePlatform()
+    ? AUTH_CALLBACK_URL
+    : `${window.location.origin}/auth/callback`;
+  return recovery ? `${base}?type=recovery` : base;
+};
 
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
@@ -195,7 +202,10 @@ export default function Dashboard() {
   useEffect(() => {
     if (!supabase) return;
     const handleAuthCallback = async (url) => {
-      if (!url?.startsWith(AUTH_CALLBACK_URL)) return;
+      if (!url) return;
+      const isNativeCallback = url.startsWith(AUTH_CALLBACK_URL);
+      const isWebCallback = !Capacitor.isNativePlatform() && new URL(url).pathname === "/auth/callback";
+      if (!isNativeCallback && !isWebCallback) return;
       const fragment = url.includes("#") ? url.split("#")[1] : "";
       const query = url.includes("?") ? url.split("?")[1].split("#")[0] : "";
       const params = new URLSearchParams(fragment || query);
@@ -228,9 +238,11 @@ export default function Dashboard() {
       setAuthError("");
       if (params.get("type") === "recovery") {
         setAuthMode("reset");
+        if (isWebCallback) window.history.replaceState({}, "", "/");
         return;
       }
       setAuthenticated(true);
+      if (isWebCallback) window.history.replaceState({}, "", "/");
     };
 
     supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
@@ -239,9 +251,13 @@ export default function Dashboard() {
       setAuthenticated(Boolean(session));
     });
     let appUrlListener;
-    CapacitorApp.addListener("appUrlOpen", ({ url }) => handleAuthCallback(url))
-      .then((listenerHandle) => { appUrlListener = listenerHandle; });
-    CapacitorApp.getLaunchUrl().then((launch) => handleAuthCallback(launch?.url));
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener("appUrlOpen", ({ url }) => handleAuthCallback(url))
+        .then((listenerHandle) => { appUrlListener = listenerHandle; });
+      CapacitorApp.getLaunchUrl().then((launch) => handleAuthCallback(launch?.url));
+    } else {
+      handleAuthCallback(window.location.href);
+    }
     return () => {
       listener.subscription.unsubscribe();
       appUrlListener?.remove();
@@ -324,7 +340,7 @@ export default function Dashboard() {
     setAuthLoading(true);
     if (authMode === "recovery") {
       const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: `${AUTH_CALLBACK_URL}?type=recovery`
+        redirectTo: getAuthCallbackUrl(true)
       });
       setAuthLoading(false);
       if (error) setAuthError(error.message);
@@ -336,7 +352,7 @@ export default function Dashboard() {
       : await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: AUTH_CALLBACK_URL }
+          options: { emailRedirectTo: getAuthCallbackUrl() }
         });
     setAuthLoading(false);
     if (result.error) {
