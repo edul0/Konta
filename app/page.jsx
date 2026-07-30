@@ -1,6 +1,6 @@
 import { useMemo, useState } from "react";
 import {
-  ArrowDownLeft, ArrowUpRight, Bell, Bot, ChevronDown, ChevronRight,
+  ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
   Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
@@ -27,6 +27,7 @@ function money(value) {
 
 export default function Dashboard() {
   const [authenticated, setAuthenticated] = useState(false);
+  const [onboarded, setOnboarded] = useState(false);
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
@@ -90,6 +91,40 @@ export default function Dashboard() {
             <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
             <small className="privacy-note"><ShieldCheck size={13}/> Este MVP usa dados demonstrativos. A autenticação de produção será validada exclusivamente no servidor.</small>
           </form>
+        </section>
+      </main>
+    );
+  }
+
+  if (!onboarded) {
+    const features = [
+      { icon: MessageCircle, color: "green", title: "Conversa natural com IA", text: "“Quanto gastei com delivery esse mês?” “Tô gastando demais?” Pergunte do seu jeito: eu entendo e respondo na hora." },
+      { icon: Landmark, color: "blue", title: "Todos os bancos num lugar só", text: "Conecte suas instituições via Open Finance e veja contas, cartões e investimentos organizados em uma única visão." },
+      { icon: CalendarRange, color: "orange", title: "Saiba o que vem pela frente", text: "Parcelas, assinaturas e cobranças duplicadas. Veja o que vai sair da sua conta e receba alertas quando algo fugir do padrão." },
+      { icon: Target, color: "purple", title: "Crie objetivos financeiros", text: "Quer juntar para uma viagem ou quitar uma dívida? Crie objetivos e acompanhe seu progresso automaticamente." }
+    ];
+    return (
+      <main className="onboarding">
+        <header className="onboarding-header">
+          <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark">n</span><b>nexo</b></div>
+          <span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span>
+        </header>
+        <section className="onboarding-hero">
+          <p className="eyebrow">SEU DINHEIRO, MAIS SIMPLES</p>
+          <h1>Uma inteligência financeira<br/>que trabalha com você.</h1>
+          <p className="onboarding-subtitle">Conecte, entenda e planeje. A Nexo organiza sua vida financeira e conversa com você também pelo WhatsApp.</p>
+        </section>
+        <section className="feature-grid">
+          {features.map(({icon: Icon, color, title, text}, index) => (
+            <article className="feature-card" key={title}>
+              <div className={`feature-icon ${color}`}><Icon size={23}/></div><span>0{index + 1}</span>
+              <h2>{title}</h2><p>{text}</p>
+            </article>
+          ))}
+        </section>
+        <section className="onboarding-actions">
+          <button onClick={()=>setOnboarded(true)}>Explorar minha vida financeira <ChevronRight size={18}/></button>
+          <small>Dados bancários reais só serão acessados após seu consentimento no ambiente oficial do Open Finance.</small>
         </section>
       </main>
     );
