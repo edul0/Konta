@@ -42,11 +42,13 @@ export default function Dashboard() {
   const [messages, setMessages] = useState([
     { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
   ]);
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [] });
+  const [dataLoading, setDataLoading] = useState(false);
 
   const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
   const send = (text = input) => {
     if (!text.trim()) return;
-    setMessages((m) => [...m, { from: "user", text }, { from: "ai", text: "Boa! Pelos seus gastos atuais, você pode separar R$ 350 hoje sem comprometer as contas do mês. Posso simular o impacto na sua meta." }]);
+    setMessages((m) => [...m, { from: "user", text }, { from: "ai", text: "Recebi sua pergunta. A IA real será ativada assim que a chave segura do modelo estiver configurada no backend; até lá, não vou inventar respostas sobre seu dinheiro." }]);
     setInput("");
   };
 
@@ -58,6 +60,30 @@ export default function Dashboard() {
     });
     return () => listener.subscription.unsubscribe();
   }, []);
+
+  useEffect(() => {
+    if (!authenticated || !supabase) return;
+    let mounted = true;
+    const loadFinancialData = async () => {
+      setDataLoading(true);
+      const [accounts, entries, goals] = await Promise.all([
+        supabase.from("financial_accounts").select("*").order("created_at"),
+        supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
+        supabase.from("financial_goals").select("*").order("created_at", { ascending: false })
+      ]);
+      if (mounted) {
+        setLiveData({ accounts: accounts.data || [], transactions: entries.data || [], goals: goals.data || [] });
+        setDataLoading(false);
+      }
+    };
+    loadFinancialData();
+    const realtime = supabase.channel("nexo-live-data")
+      .on("postgres_changes", { event: "*", schema: "public", table: "financial_accounts" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "transactions" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "financial_goals" }, loadFinancialData)
+      .subscribe();
+    return () => { mounted = false; supabase.removeChannel(realtime); };
+  }, [authenticated]);
 
   const authenticate = async (event) => {
     event.preventDefault();
@@ -158,6 +184,23 @@ export default function Dashboard() {
     );
   }
 
+  const now = new Date();
+  const monthEntries = liveData.transactions.filter((entry) => {
+    const date = new Date(entry.occurred_at);
+    return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+  });
+  const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
+  const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
+  const balance = liveData.accounts.reduce((sum, account) => sum + Number(account.current_balance || 0), 0);
+  const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
+    icon: entry.direction === "income" ? "💼" : "💳",
+    name: entry.description,
+    category: entry.category || (entry.direction === "income" ? "Receita" : "Outros"),
+    date: new Date(entry.occurred_at).toLocaleString("pt-BR", { dateStyle: "short", timeStyle: "short" }),
+    value: entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount),
+    color: entry.direction === "income" ? "#eef5ff" : "#edf7ef"
+  }));
+
   return (
     <main className="app-shell">
       <aside className="sidebar">
@@ -201,12 +244,12 @@ export default function Dashboard() {
         <div className="balance-card">
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
-            <h2>{displayMoney(19280.45)}</h2>
+            <h2>{displayMoney(balance)}</h2>
             <span className="positive"><TrendingUp size={15}/> 8,4%</span><span className="muted"> nos últimos 30 dias</span>
           </div>
           <div className="balance-breakdown">
-            <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(7430.25)}</b></div>
-            <div><span className="dot blue"/><p>Investimentos</p><b>{displayMoney(11850.2)}</b></div>
+            <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(balance)}</b></div>
+            <div><span className="dot blue"/><p>Instituições</p><b>{liveData.accounts.length}</b></div>
           </div>
           <button className="period" onClick={() => setPeriod(period === "Este mês" ? "Últimos 6 meses" : "Este mês")}>{period} <ChevronDown size={16}/></button>
         </div>
@@ -230,8 +273,8 @@ export default function Dashboard() {
           <section className="panel month-panel">
             <div className="panel-head"><div><h3>Resumo do mês</h3><p>Julho de 2026</p></div><button><MoreHorizontal/></button></div>
             <div className="income-row">
-              <div><span className="money-icon incoming"><ArrowDownLeft size={18}/></span><p>Receitas</p><b>{displayMoney(7850)}</b></div>
-              <div><span className="money-icon outgoing"><ArrowUpRight size={18}/></span><p>Despesas</p><b>{displayMoney(5234.8)}</b></div>
+              <div><span className="money-icon incoming"><ArrowDownLeft size={18}/></span><p>Receitas</p><b>{displayMoney(income)}</b></div>
+              <div><span className="money-icon outgoing"><ArrowUpRight size={18}/></span><p>Despesas</p><b>{displayMoney(expenses)}</b></div>
             </div>
             <div className="economy"><div><p>Você economizou</p><b>{displayMoney(2615.2)}</b></div><div className="donut"><span>33%</span></div></div>
             <div className="progress"><i/></div>
@@ -242,13 +285,14 @@ export default function Dashboard() {
         <div className="grid lower">
           <section className="panel transactions">
             <div className="panel-head"><div><h3>Transações recentes</h3><p>Movimentações de todas as suas contas</p></div><button className="text-btn" onClick={() => setActive("Transações")}>Ver todas <ChevronRight size={15}/></button></div>
-            {transactions.map((t) => (
+            {recentEntries.map((t) => (
               <div className="transaction" key={t.name}>
                 <span className="transaction-icon" style={{background:t.color}}>{t.icon}</span>
                 <div className="transaction-name"><b>{t.name}</b><small>{t.category} · {t.date}</small></div>
                 <b className={t.value > 0 ? "value positive" : "value"}>{t.value > 0 ? "+ " : ""}{displayMoney(t.value)}</b>
               </div>
             ))}
+            {!dataLoading && recentEntries.length === 0 && <div className="empty-state">Nenhuma movimentação real registrada ainda.</div>}
           </section>
 
           <section className="panel goals">
