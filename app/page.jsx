@@ -126,10 +126,10 @@ export default function Dashboard() {
 
   if (!onboarded) {
     const features = [
-      { icon: MessageCircle, color: "green", title: "Conversa natural com IA", text: "“Quanto gastei com delivery esse mês?” “Tô gastando demais?” Pergunte do seu jeito: eu entendo e respondo na hora." },
-      { icon: Landmark, color: "blue", title: "Todos os bancos num lugar só", text: "Conecte suas instituições via Open Finance e veja contas, cartões e investimentos organizados em uma única visão." },
-      { icon: CalendarRange, color: "orange", title: "Saiba o que vem pela frente", text: "Parcelas, assinaturas e cobranças duplicadas. Veja o que vai sair da sua conta e receba alertas quando algo fugir do padrão." },
-      { icon: Target, color: "purple", title: "Crie objetivos financeiros", text: "Quer juntar para uma viagem ou quitar uma dívida? Crie objetivos e acompanhe seu progresso automaticamente." }
+      { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Mande uma mensagem como você falaria com alguém de confiança. A Nexo transforma suas perguntas em respostas claras, números e próximos passos." },
+      { icon: Landmark, color: "blue", title: "Uma visão completa da sua vida financeira", text: "Reúna contas, cartões e investimentos com Open Finance. A Nexo organiza tudo para você enxergar o todo sem abrir vários aplicativos." },
+      { icon: CalendarRange, color: "orange", title: "Menos surpresas no fim do mês", text: "Antecipe compromissos, reconheça gastos recorrentes e identifique movimentações incomuns antes que elas atrapalhem seus planos." },
+      { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Nexo calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
     ];
     return (
       <main className="onboarding">
@@ -138,9 +138,9 @@ export default function Dashboard() {
           <span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span>
         </header>
         <section className="onboarding-hero">
-          <p className="eyebrow">SEU DINHEIRO, MAIS SIMPLES</p>
-          <h1>Uma inteligência financeira<br/>que trabalha com você.</h1>
-          <p className="onboarding-subtitle">Conecte, entenda e planeje. A Nexo organiza sua vida financeira e conversa com você também pelo WhatsApp.</p>
+          <p className="eyebrow">CLAREZA PARA ESCOLHER MELHOR</p>
+          <h1>Enxergue seu presente.<br/>Construa o que vem depois.</h1>
+          <p className="onboarding-subtitle">A Nexo reúne suas finanças, encontra padrões e transforma dados em decisões práticas — no aplicativo ou pelo WhatsApp.</p>
         </section>
         <section className="feature-grid">
           {features.map(({icon: Icon, color, title, text}, index) => (
@@ -151,7 +151,7 @@ export default function Dashboard() {
           ))}
         </section>
         <section className="onboarding-actions">
-          <button onClick={()=>setOnboarded(true)}>Explorar minha vida financeira <ChevronRight size={18}/></button>
+          <button onClick={()=>setOnboarded(true)}>Ver meu panorama financeiro <ChevronRight size={18}/></button>
           <small>Dados bancários reais só serão acessados após seu consentimento no ambiente oficial do Open Finance.</small>
         </section>
       </main>
