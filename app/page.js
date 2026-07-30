@@ -1,0 +1,182 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import {
+  ArrowDownLeft, ArrowUpRight, Bell, Bot, ChevronDown, ChevronRight,
+  CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
+  MessageCircle, MoreHorizontal, PiggyBank, Plus, Search, Send, Settings,
+  Sparkles, Target, TrendingUp, Wallet, X
+} from "lucide-react";
+import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+
+const chartData = [
+  { name: "Jan", value: 14500 }, { name: "Fev", value: 15800 },
+  { name: "Mar", value: 15100 }, { name: "Abr", value: 17400 },
+  { name: "Mai", value: 16800 }, { name: "Jun", value: 19200 }
+];
+
+const transactions = [
+  { icon: "🛒", name: "Supermercado Verde", category: "Alimentação", date: "Hoje, 12:42", value: -184.32, color: "#edf7ef" },
+  { icon: "💼", name: "Salário", category: "Receita", date: "Hoje, 08:15", value: 6250, color: "#eef5ff" },
+  { icon: "🚗", name: "Posto Avenida", category: "Transporte", date: "Ontem, 19:20", value: -250, color: "#fff4e6" },
+  { icon: "🎬", name: "Streamplay", category: "Assinaturas", date: "Ontem, 08:00", value: -39.9, color: "#f4efff" }
+];
+
+function money(value) {
+  return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+}
+
+export default function Dashboard() {
+  const [hidden, setHidden] = useState(false);
+  const [period, setPeriod] = useState("Este mês");
+  const [active, setActive] = useState("Início");
+  const [chat, setChat] = useState(false);
+  const [input, setInput] = useState("");
+  const [messages, setMessages] = useState([
+    { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
+  ]);
+
+  const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
+  const send = (text = input) => {
+    if (!text.trim()) return;
+    setMessages((m) => [...m, { from: "user", text }, { from: "ai", text: "Boa! Pelos seus gastos atuais, você pode separar R$ 350 hoje sem comprometer as contas do mês. Posso simular o impacto na sua meta." }]);
+    setInput("");
+  };
+
+  return (
+    <main className="app-shell">
+      <aside className="sidebar">
+        <div className="brand"><span className="brand-mark">n</span><span>nexo</span></div>
+        <nav>
+          {[
+            ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
+            ["Planejamento", Target], ["Investimentos", TrendingUp]
+          ].map(([label, Icon]) => (
+            <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
+              <Icon size={19}/><span>{label}</span>
+            </button>
+          ))}
+        </nav>
+        <div className="sidebar-spacer"/>
+        <div className="ai-card">
+          <div className="ai-icon"><Sparkles size={18}/></div>
+          <b>Nexo IA</b>
+          <p>Seu dinheiro, explicado de um jeito simples.</p>
+          <button onClick={() => setChat(true)}>Conversar agora <ChevronRight size={15}/></button>
+        </div>
+        <button className="nav-item"><Settings size={19}/><span>Configurações</span></button>
+        <div className="profile">
+          <div className="avatar">AM</div>
+          <div><b>Ana Martins</b><small>Plano Essencial</small></div>
+          <MoreHorizontal size={18}/>
+        </div>
+      </aside>
+
+      <section className="content">
+        <header>
+          <div><p className="eyebrow">VISÃO GERAL</p><h1>Olá, Ana! <span>👋</span></h1><p className="subtitle">Aqui está o resumo da sua vida financeira.</p></div>
+          <div className="header-actions">
+            <button className="icon-btn"><Search size={19}/></button>
+            <button className="icon-btn notification"><Bell size={19}/><i/></button>
+            <button className="connect"><Plus size={18}/> Conectar instituição</button>
+          </div>
+        </header>
+
+        <div className="balance-card">
+          <div>
+            <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
+            <h2>{displayMoney(19280.45)}</h2>
+            <span className="positive"><TrendingUp size={15}/> 8,4%</span><span className="muted"> nos últimos 30 dias</span>
+          </div>
+          <div className="balance-breakdown">
+            <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(7430.25)}</b></div>
+            <div><span className="dot blue"/><p>Investimentos</p><b>{displayMoney(11850.2)}</b></div>
+          </div>
+          <button className="period" onClick={() => setPeriod(period === "Este mês" ? "Últimos 6 meses" : "Este mês")}>{period} <ChevronDown size={16}/></button>
+        </div>
+
+        <div className="grid">
+          <section className="panel chart-panel">
+            <div className="panel-head"><div><h3>Evolução do patrimônio</h3><p>Últimos 6 meses</p></div><button><MoreHorizontal/></button></div>
+            <div className="chart-wrap">
+              <ResponsiveContainer width="100%" height="100%">
+                <AreaChart data={chartData} margin={{ top: 15, right: 5, bottom: 0, left: 5 }}>
+                  <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1ca06e" stopOpacity={0.25}/><stop offset="100%" stopColor="#1ca06e" stopOpacity={0}/></linearGradient></defs>
+                  <CartesianGrid vertical={false} stroke="#edf0ed"/>
+                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill:"#88918b", fontSize:12}}/>
+                  <Tooltip formatter={(v) => money(v)} contentStyle={{borderRadius:12,border:"1px solid #e6ebe7"}}/>
+                  <Area type="monotone" dataKey="value" stroke="#159568" strokeWidth={3} fill="url(#fill)" dot={false}/>
+                </AreaChart>
+              </ResponsiveContainer>
+            </div>
+          </section>
+
+          <section className="panel month-panel">
+            <div className="panel-head"><div><h3>Resumo do mês</h3><p>Julho de 2026</p></div><button><MoreHorizontal/></button></div>
+            <div className="income-row">
+              <div><span className="money-icon incoming"><ArrowDownLeft size={18}/></span><p>Receitas</p><b>{displayMoney(7850)}</b></div>
+              <div><span className="money-icon outgoing"><ArrowUpRight size={18}/></span><p>Despesas</p><b>{displayMoney(5234.8)}</b></div>
+            </div>
+            <div className="economy"><div><p>Você economizou</p><b>{displayMoney(2615.2)}</b></div><div className="donut"><span>33%</span></div></div>
+            <div className="progress"><i/></div>
+            <small>33% da sua renda foi guardada este mês</small>
+          </section>
+        </div>
+
+        <div className="grid lower">
+          <section className="panel transactions">
+            <div className="panel-head"><div><h3>Transações recentes</h3><p>Movimentações de todas as suas contas</p></div><button className="text-btn" onClick={() => setActive("Transações")}>Ver todas <ChevronRight size={15}/></button></div>
+            {transactions.map((t) => (
+              <div className="transaction" key={t.name}>
+                <span className="transaction-icon" style={{background:t.color}}>{t.icon}</span>
+                <div className="transaction-name"><b>{t.name}</b><small>{t.category} · {t.date}</small></div>
+                <b className={t.value > 0 ? "value positive" : "value"}>{t.value > 0 ? "+ " : ""}{displayMoney(t.value)}</b>
+              </div>
+            ))}
+          </section>
+
+          <section className="panel goals">
+            <div className="panel-head"><div><h3>Suas metas</h3><p>Continue no caminho certo</p></div><button className="round-plus"><Plus size={17}/></button></div>
+            <div className="goal">
+              <div className="goal-top"><span className="goal-icon">✈️</span><div><b>Viagem para o Chile</b><small>Até dez. de 2026</small></div><strong>68%</strong></div>
+              <div className="progress goal-progress"><i/></div>
+              <div className="goal-values"><span>{displayMoney(6800)}</span><span>de {displayMoney(10000)}</span></div>
+            </div>
+            <div className="goal">
+              <div className="goal-top"><span className="goal-icon purple">🛟</span><div><b>Reserva de emergência</b><small>Meta de 6 meses</small></div><strong>42%</strong></div>
+              <div className="progress goal-progress purple-bar"><i/></div>
+              <div className="goal-values"><span>{displayMoney(12600)}</span><span>de {displayMoney(30000)}</span></div>
+            </div>
+          </section>
+        </div>
+
+        <div className="insight">
+          <div className="insight-icon"><Bot size={22}/></div>
+          <div><span>INSIGHT DA NEXO IA</span><b>Seus gastos com delivery caíram 24% este mês.</b><p>Isso representa uma economia de R$ 186. Que tal direcionar esse valor para sua meta de viagem?</p></div>
+          <button onClick={() => setChat(true)}>Ver sugestão <ChevronRight size={16}/></button>
+          <button className="close-insight"><X size={17}/></button>
+        </div>
+      </section>
+
+      <button className="floating-chat" onClick={() => setChat(true)}><MessageCircle size={24}/><span>1</span></button>
+
+      {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
+        <div className="chat" onClick={(e) => e.stopPropagation()}>
+          <div className="chat-header">
+            <div className="bot-avatar"><Bot size={22}/></div>
+            <div><b>Nexo IA</b><small><i/> online agora</small></div>
+            <button onClick={() => setChat(false)}><X size={20}/></button>
+          </div>
+          <div className="chat-body">
+            <div className="whatsapp-note">Experiência integrada ao WhatsApp</div>
+            {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>09:{42+i}</small></div>)}
+            <div className="quick-replies">
+              {["Como economizar mais?", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
+            </div>
+          </div>
+          <div className="chat-input"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Pergunte sobre suas finanças..."/><button onClick={()=>send()}><Send size={18}/></button></div>
+        </div>
+      </div>}
+    </main>
+  );
+}
