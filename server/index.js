@@ -1,9 +1,8 @@
 import { createServer } from "node:http";
 import { readFile, stat } from "node:fs/promises";
 import { extname, resolve, sep } from "node:path";
-import { fileURLToPath } from "node:url";
 
-const publicRoot = resolve(fileURLToPath(new URL("..", import.meta.url)));
+const publicRoot = resolve(process.cwd(), process.cwd().endsWith(`${sep}dist`) ? "." : "dist");
 const contentTypes = {
   ".css": "text/css; charset=utf-8",
   ".html": "text/html; charset=utf-8",
