@@ -1,4 +1,5 @@
 import { useEffect, useState } from "react";
+import { App as CapacitorApp } from "@capacitor/app";
 import { isSupabaseConfigured, supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -22,6 +23,8 @@ const transactions = [
   { icon: "🎬", name: "Streamplay", category: "Assinaturas", date: "Ontem, 08:00", value: -39.9, color: "#f4efff" }
 ];
 
+const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
+
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 }
@@ -32,6 +35,7 @@ export default function Dashboard() {
   const [authMode, setAuthMode] = useState("login");
   const [email, setEmail] = useState("");
   const [password, setPassword] = useState("");
+  const [newPassword, setNewPassword] = useState("");
   const [authError, setAuthError] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
   const [hidden, setHidden] = useState(false);
@@ -63,11 +67,51 @@ export default function Dashboard() {
 
   useEffect(() => {
     if (!supabase) return;
+    const handleAuthCallback = async (url) => {
+      if (!url?.startsWith(AUTH_CALLBACK_URL)) return;
+      const fragment = url.includes("#") ? url.split("#")[1] : "";
+      const query = url.includes("?") ? url.split("?")[1].split("#")[0] : "";
+      const params = new URLSearchParams(fragment || query);
+      const errorDescription = params.get("error_description");
+      if (errorDescription) {
+        setAuthError(decodeURIComponent(errorDescription.replace(/\+/g, " ")));
+        return;
+      }
+      const accessToken = params.get("access_token");
+      const refreshToken = params.get("refresh_token");
+      if (!accessToken || !refreshToken) {
+        setAuthError("O link de confirmação é inválido ou expirou. Solicite um novo e-mail.");
+        return;
+      }
+      const { error } = await supabase.auth.setSession({
+        access_token: accessToken,
+        refresh_token: refreshToken
+      });
+      if (error) {
+        setAuthError("Não foi possível confirmar o e-mail. Solicite um novo link.");
+        return;
+      }
+      setAuthError("");
+      if (params.get("type") === "recovery") {
+        setAuthMode("reset");
+        return;
+      }
+      setAuthenticated(true);
+    };
+
     supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
-    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+    const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
+      if (event === "PASSWORD_RECOVERY") setAuthMode("reset");
       setAuthenticated(Boolean(session));
     });
-    return () => listener.subscription.unsubscribe();
+    let appUrlListener;
+    CapacitorApp.addListener("appUrlOpen", ({ url }) => handleAuthCallback(url))
+      .then((listenerHandle) => { appUrlListener = listenerHandle; });
+    CapacitorApp.getLaunchUrl().then((launch) => handleAuthCallback(launch?.url));
+    return () => {
+      listener.subscription.unsubscribe();
+      appUrlListener?.remove();
+    };
   }, []);
 
   useEffect(() => {
@@ -96,7 +140,7 @@ export default function Dashboard() {
 
   const authenticate = async (event) => {
     event.preventDefault();
-    if (!email.includes("@") || password.length < 6) {
+    if (!email.includes("@") || (authMode !== "recovery" && password.length < 6)) {
       setAuthError("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.");
       return;
     }
@@ -106,9 +150,23 @@ export default function Dashboard() {
       return;
     }
     setAuthLoading(true);
+    if (authMode === "recovery") {
+      const { error } = await supabase.auth.resetPasswordForEmail(email, {
+        redirectTo: AUTH_CALLBACK_URL
+      });
+      setAuthLoading(false);
+      setAuthError(error
+        ? error.message
+        : "Enviamos um link seguro para você criar uma nova senha.");
+      return;
+    }
     const result = authMode === "login"
       ? await supabase.auth.signInWithPassword({ email, password })
-      : await supabase.auth.signUp({ email, password });
+      : await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: AUTH_CALLBACK_URL }
+        });
     setAuthLoading(false);
     if (result.error) {
       setAuthError(result.error.message);
@@ -120,6 +178,50 @@ export default function Dashboard() {
     }
     setAuthenticated(true);
   };
+
+  const updatePassword = async (event) => {
+    event.preventDefault();
+    if (newPassword.length < 8) {
+      setAuthError("A nova senha precisa ter pelo menos 8 caracteres.");
+      return;
+    }
+    setAuthLoading(true);
+    const { error } = await supabase.auth.updateUser({ password: newPassword });
+    setAuthLoading(false);
+    if (error) {
+      setAuthError(error.message);
+      return;
+    }
+    setNewPassword("");
+    setAuthError("");
+    setAuthMode("login");
+    setAuthenticated(true);
+  };
+
+  if (authMode === "reset") {
+    return (
+      <main className="auth-shell">
+        <section className="auth-brand">
+          <div className="auth-brand-inner">
+            <div className="brand auth-logo"><span className="brand-mark">n</span><span>nexo</span></div>
+            <span className="auth-kicker"><ShieldCheck size={16}/> Recuperação protegida</span>
+            <h1>Crie uma nova senha.</h1>
+            <p>Use uma senha exclusiva para manter seus dados financeiros protegidos.</p>
+          </div>
+        </section>
+        <section className="auth-form-wrap">
+          <form className="auth-form" onSubmit={updatePassword}>
+            <p className="eyebrow">NOVA SENHA</p>
+            <h2>Recupere seu acesso</h2>
+            <label>Nova senha</label>
+            <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 8 caracteres" autoComplete="new-password"/></div>
+            {authError && <div className="auth-error">{authError}</div>}
+            <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Salvando..." : "Salvar nova senha"}</button>
+          </form>
+        </section>
+      </main>
+    );
+  }
 
   if (!authenticated) {
     return (
@@ -140,16 +242,18 @@ export default function Dashboard() {
         <section className="auth-form-wrap">
           <form className="auth-form" onSubmit={authenticate}>
             <div className="mobile-auth-logo"><span className="brand-mark">n</span><b>nexo</b></div>
-            <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : "COMECE AGORA"}</p>
-            <h2>{authMode === "login" ? "Entre na sua conta" : "Crie sua conta"}</h2>
-            <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : "Leva menos de dois minutos."}</p>
+            <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : authMode === "recovery" ? "RECUPERE SEU ACESSO" : "COMECE AGORA"}</p>
+            <h2>{authMode === "login" ? "Entre na sua conta" : authMode === "recovery" ? "Esqueceu sua senha?" : "Crie sua conta"}</h2>
+            <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : authMode === "recovery" ? "Enviaremos um link seguro para o seu e-mail." : "Leva menos de dois minutos."}</p>
             <label>E-mail</label>
             <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
-            <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button">Esqueci minha senha</button>}</div>
-            <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+            {authMode !== "recovery" && <>
+              <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
+              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+            </>}
             {authError && <div className="auth-error">{authError}</div>}
-            <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : "Criar conta segura"}</button>
-            <button className="biometric" type="button" onClick={()=>setAuthenticated(true)}><Fingerprint size={21}/> Entrar com biometria <small>demonstração</small></button>
+            <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
+            {authMode === "login" && <button className="biometric" type="button" onClick={()=>setAuthenticated(true)}><Fingerprint size={21}/> Entrar com biometria <small>demonstração</small></button>}
             <div className="auth-divider"><span>ou</span></div>
             <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
             <small className="privacy-note"><ShieldCheck size={13}/> Este MVP usa dados demonstrativos. A autenticação de produção será validada exclusivamente no servidor.</small>

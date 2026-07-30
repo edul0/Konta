@@ -2,3 +2,12 @@ node_modules/
 .next/
 .env*
 npm-debug.log*
+
+# Local Netlify folder
+.netlify
+
+# Generated builds and local working files
+dist/
+outputs/
+work/
+android/app/build/
