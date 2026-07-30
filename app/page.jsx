@@ -1,12 +1,11 @@
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
-import { Browser } from "@capacitor/browser";
 import { isSupabaseConfigured, supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
-  Plus, RefreshCw, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
+  Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
@@ -47,15 +46,17 @@ export default function Dashboard() {
   const [messages, setMessages] = useState([
     { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
   ]);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], connections: [], obligations: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [] });
   const [dataLoading, setDataLoading] = useState(false);
-  const [connectModal, setConnectModal] = useState(false);
-  const [ofName, setOfName] = useState("");
-  const [ofCpf, setOfCpf] = useState("");
-  const [ofConsent, setOfConsent] = useState(false);
-  const [ofLoading, setOfLoading] = useState(false);
-  const [ofError, setOfError] = useState("");
   const [notice, setNotice] = useState("");
+  const [incomeProfile, setIncomeProfile] = useState(null);
+  const [incomeSaving, setIncomeSaving] = useState(false);
+  const [incomeForm, setIncomeForm] = useState({
+    employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
+    workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "",
+    return_fare: "", meal_benefit_daily: "", food_benefit_monthly: "",
+    other_benefits_monthly: ""
+  });
 
   const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
   const send = async (text = input) => {
@@ -106,19 +107,6 @@ export default function Dashboard() {
       }
       setAuthenticated(true);
     };
-    const handleAppUrl = async (url) => {
-      if (url?.startsWith("nexofinancas://open-finance/")) {
-        await Browser.close().catch(() => {});
-        setConnectModal(false);
-        if (url.includes("/success")) {
-          setNotice("Consentimento recebido. A primeira sincronização pode levar alguns minutos.");
-        } else if (url.includes("/error")) {
-          setNotice("O banco não concluiu a conexão. Tente novamente sem VPN e com o app do banco atualizado.");
-        }
-        return;
-      }
-      await handleAuthCallback(url);
-    };
 
     supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
@@ -126,9 +114,9 @@ export default function Dashboard() {
       setAuthenticated(Boolean(session));
     });
     let appUrlListener;
-    CapacitorApp.addListener("appUrlOpen", ({ url }) => handleAppUrl(url))
+    CapacitorApp.addListener("appUrlOpen", ({ url }) => handleAuthCallback(url))
       .then((listenerHandle) => { appUrlListener = listenerHandle; });
-    CapacitorApp.getLaunchUrl().then((launch) => handleAppUrl(launch?.url));
+    CapacitorApp.getLaunchUrl().then((launch) => handleAuthCallback(launch?.url));
     return () => {
       listener.subscription.unsubscribe();
       appUrlListener?.remove();
@@ -140,20 +128,33 @@ export default function Dashboard() {
     let mounted = true;
     const loadFinancialData = async () => {
       setDataLoading(true);
-      const [accounts, entries, goals, connections, obligations] = await Promise.all([
+      const [accounts, entries, goals, obligations, income] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
-        supabase.from("open_finance_connections").select("*").order("created_at", { ascending: false }),
-        supabase.from("recurring_obligations").select("*").eq("status", "active").order("next_due_date")
+        supabase.from("recurring_obligations").select("*").eq("status", "active").order("next_due_date"),
+        supabase.from("income_profiles").select("*").maybeSingle()
       ]);
       if (mounted) {
         setLiveData({
           accounts: accounts.data || [],
           transactions: entries.data || [],
           goals: goals.data || [],
-          connections: connections.data || [],
           obligations: obligations.data || []
+        });
+        setIncomeProfile(income.data || null);
+        if (income.data) setIncomeForm({
+          employment_type: income.data.employment_type,
+          gross_salary: String(income.data.gross_salary),
+          net_salary: String(income.data.net_salary),
+          payday: income.data.payday,
+          workdays_per_month: income.data.workdays_per_month,
+          onsite_days_per_month: income.data.onsite_days_per_month,
+          outbound_fare: String(income.data.outbound_fare),
+          return_fare: String(income.data.return_fare),
+          meal_benefit_daily: String(income.data.meal_benefit_daily),
+          food_benefit_monthly: String(income.data.food_benefit_monthly),
+          other_benefits_monthly: String(income.data.other_benefits_monthly)
         });
         setDataLoading(false);
       }
@@ -163,8 +164,8 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "financial_accounts" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "transactions" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "financial_goals" }, loadFinancialData)
-      .on("postgres_changes", { event: "*", schema: "public", table: "open_finance_connections" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "recurring_obligations" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "income_profiles" }, loadFinancialData)
       .subscribe();
     return () => { mounted = false; supabase.removeChannel(realtime); };
   }, [authenticated]);
@@ -229,34 +230,22 @@ export default function Dashboard() {
     setAuthenticated(true);
   };
 
-  const startOpenFinance = async (event) => {
+  const saveIncomeProfile = async (event) => {
     event.preventDefault();
-    setOfError("");
-    if (!ofConsent) {
-      setOfError("Confirme que você leu e autoriza o compartilhamento solicitado.");
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) return;
+    setIncomeSaving(true);
+    const numericFields = ["gross_salary","net_salary","payday","workdays_per_month","onsite_days_per_month","outbound_fare","return_fare","meal_benefit_daily","food_benefit_monthly","other_benefits_monthly"];
+    const payload = { ...incomeForm, user_id: userData.user.id };
+    numericFields.forEach(field => { payload[field] = Number(payload[field] || 0); });
+    const { data, error } = await supabase.from("income_profiles").upsert(payload, { onConflict: "user_id" }).select().single();
+    setIncomeSaving(false);
+    if (error) {
+      setNotice("Não foi possível salvar sua renda. Confira os valores.");
       return;
     }
-    setOfLoading(true);
-    const { data, error } = await supabase.functions.invoke("open-finance-token", {
-      body: { fullName: ofName, cpf: ofCpf }
-    });
-    setOfLoading(false);
-    if (error || !data?.widgetUrl) {
-      const code = data?.error;
-      setOfError(code === "OPEN_FINANCE_NOT_CONFIGURED"
-        ? "O ambiente seguro está pronto, mas as credenciais do parceiro Open Finance ainda não foram configuradas."
-        : code === "INVALID_IDENTITY"
-          ? "Confira o nome completo e o CPF."
-          : "Não foi possível iniciar a conexão agora. Tente novamente.");
-      return;
-    }
-    setOfCpf("");
-    await Browser.open({ url: data.widgetUrl, presentationStyle: "popover" });
-  };
-
-  const removeConnection = async (id) => {
-    const { error } = await supabase.from("open_finance_connections").delete().eq("id", id);
-    setNotice(error ? "Não foi possível remover a conexão." : "Conexão removida do aplicativo.");
+    setIncomeProfile(data);
+    setNotice("Renda e benefícios atualizados com segurança.");
   };
 
   if (authMode === "reset") {
@@ -292,7 +281,7 @@ export default function Dashboard() {
             <div className="brand auth-logo"><span className="brand-mark">n</span><span>nexo</span></div>
             <span className="auth-kicker"><ShieldCheck size={16}/> Segurança desde o primeiro acesso</span>
             <h1>Seu dinheiro.<br/>Sob seu controle.</h1>
-            <p>Open Finance e inteligência artificial para organizar sua vida financeira com privacidade.</p>
+            <p>Renda, benefícios e inteligência artificial para organizar sua vida financeira com privacidade.</p>
             <div className="security-points">
               <span><LockKeyhole size={17}/> Criptografia em todas as conexões</span>
               <span><Fingerprint size={17}/> Acesso protegido por biometria</span>
@@ -327,7 +316,7 @@ export default function Dashboard() {
   if (!onboarded) {
     const features = [
       { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Mande uma mensagem como você falaria com alguém de confiança. A Nexo transforma suas perguntas em respostas claras, números e próximos passos." },
-      { icon: Landmark, color: "blue", title: "Uma visão completa da sua vida financeira", text: "Reúna contas, cartões e investimentos com Open Finance. A Nexo organiza tudo para você enxergar o todo sem abrir vários aplicativos." },
+      { icon: Landmark, color: "blue", title: "Sua rotina financeira organizada", text: "Cadastre sua renda, benefícios, contas e extratos. A Nexo organiza tudo para você entender quanto entra, quanto sai e quanto pode guardar." },
       { icon: CalendarRange, color: "orange", title: "Menos surpresas no fim do mês", text: "Antecipe compromissos, reconheça gastos recorrentes e identifique movimentações incomuns antes que elas atrapalhem seus planos." },
       { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Nexo calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
     ];
@@ -352,7 +341,7 @@ export default function Dashboard() {
         </section>
         <section className="onboarding-actions">
           <button onClick={()=>setOnboarded(true)}>Ver meu panorama financeiro <ChevronRight size={18}/></button>
-          <small>Dados bancários reais só serão acessados após seu consentimento no ambiente oficial do Open Finance.</small>
+          <small>Você escolhe quais informações cadastrar e pode apagar seus dados quando quiser.</small>
         </section>
       </main>
     );
@@ -374,6 +363,18 @@ export default function Dashboard() {
     value: entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount),
     color: entry.direction === "income" ? "#eef5ff" : "#edf7ef"
   }));
+  const salaryBase = Number(incomeProfile?.gross_salary || 0);
+  const onsiteDays = Number(incomeProfile?.onsite_days_per_month || 0);
+  const transportRequired = onsiteDays * (
+    Number(incomeProfile?.outbound_fare || 0) + Number(incomeProfile?.return_fare || 0)
+  );
+  const transportDiscountLimit = salaryBase * 0.06;
+  const employeeTransportShare = Math.min(transportRequired, transportDiscountLimit);
+  const employerTransportShare = Math.max(0, transportRequired - employeeTransportShare);
+  const mealBenefit = onsiteDays * Number(incomeProfile?.meal_benefit_daily || 0);
+  const totalBenefits = transportRequired + mealBenefit
+    + Number(incomeProfile?.food_benefit_monthly || 0)
+    + Number(incomeProfile?.other_benefits_monthly || 0);
 
   return (
     <main className="app-shell">
@@ -382,7 +383,7 @@ export default function Dashboard() {
         <nav>
           {[
             ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
-            ["Planejamento", Target], ["Investimentos", TrendingUp]
+            ["Planejamento", Target], ["Renda", CircleDollarSign]
           ].map(([label, Icon]) => (
             <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
               <Icon size={19}/><span>{label}</span>
@@ -410,13 +411,13 @@ export default function Dashboard() {
           <div className="header-actions">
             <button className="icon-btn"><Search size={19}/></button>
             <button className="icon-btn notification"><Bell size={19}/><i/></button>
-            <button className="connect" onClick={() => setConnectModal(true)}><Plus size={18}/> Conectar instituição</button>
+            <button className="connect" onClick={() => setActive("Renda")}><CircleDollarSign size={18}/> Configurar renda</button>
           </div>
         </header>
 
         {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
-        <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · dados demonstrativos</span><b>Open Finance seguro</b></div>
+        <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · acesso individual</span><b>Seus dados sob controle</b></div>
         <div className="balance-card">
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
@@ -494,21 +495,13 @@ export default function Dashboard() {
         </div>
         </> : <section className="section-page">
           {active === "Contas" && <>
-            <div className="section-toolbar"><div><h2>Instituições conectadas</h2><p>O modo gratuito usa apenas o sandbox Open Finance. Nenhuma senha bancária é armazenada.</p></div><button className="connect" onClick={()=>setConnectModal(true)}><Plus size={17}/> Nova conexão</button></div>
-            <div className="connection-grid">
-              {liveData.connections.map(connection => <article className="connection-card" key={connection.id}>
-                <div className="institution-mark"><Landmark size={22}/></div>
-                <div><b>{connection.institution_name || "Conexão Open Finance"}</b><small>{connection.provider === "belvo" ? "Sandbox Belvo" : connection.provider}</small></div>
-                <span className={`status-pill ${connection.status}`}>{connection.status}</span>
-                <button className="danger-icon" onClick={()=>removeConnection(connection.id)} title="Remover conexão"><Trash2 size={16}/></button>
-              </article>)}
-              {liveData.connections.length === 0 && <div className="empty-state wide">Nenhuma instituição conectada. Use o sandbox gratuito para testar a jornada.</div>}
-            </div>
+            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Contas cadastradas manualmente ou criadas durante a importação de extratos.</p></div></div>
             <div className="account-grid">
               {liveData.accounts.map(account => <article className="account-card" key={account.id}>
                 <span><Wallet size={20}/></span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{displayMoney(Number(account.current_balance || 0))}</strong>
                 <em>{account.connection_status}</em>
               </article>)}
+              {liveData.accounts.length === 0 && <div className="empty-state wide">Nenhuma conta cadastrada. A importação OFX/CSV será adicionada no próximo pacote.</div>}
             </div>
           </>}
           {active === "Transações" && <>
@@ -539,34 +532,42 @@ export default function Dashboard() {
               </div>
             </div>
           </>}
-          {active === "Investimentos" && <div className="empty-feature"><PiggyBank size={40}/><h2>Carteira de investimentos</h2><p>O módulo está estruturado para receber dados do Open Finance. No modo gratuito, use o sandbox para validar a experiência.</p><button className="connect" onClick={()=>setConnectModal(true)}>Testar no sandbox</button></div>}
+          {active === "Renda" && <div className="income-layout">
+            <form className="panel income-form" onSubmit={saveIncomeProfile}>
+              <div className="panel-head"><div><h3>Minha renda e benefícios</h3><p>Informe uma vez; você poderá atualizar quando algo mudar.</p></div><CircleDollarSign size={22}/></div>
+              <div className="form-grid">
+                <label>Tipo de trabalho<select value={incomeForm.employment_type} onChange={event=>setIncomeForm({...incomeForm,employment_type:event.target.value})}><option value="clt">CLT</option><option value="pj">PJ</option><option value="autonomous">Autônomo</option><option value="public_servant">Servidor público</option><option value="other">Outro</option></select></label>
+                <label>Dia do pagamento<input type="number" min="1" max="31" value={incomeForm.payday} onChange={event=>setIncomeForm({...incomeForm,payday:event.target.value})}/></label>
+                <label>Salário-base<input type="number" min="0" step="0.01" value={incomeForm.gross_salary} onChange={event=>setIncomeForm({...incomeForm,gross_salary:event.target.value})} placeholder="0,00"/></label>
+                <label>Salário líquido<input type="number" min="0" step="0.01" value={incomeForm.net_salary} onChange={event=>setIncomeForm({...incomeForm,net_salary:event.target.value})} placeholder="0,00"/></label>
+                <label>Dias trabalhados/mês<input type="number" min="0" max="31" value={incomeForm.workdays_per_month} onChange={event=>setIncomeForm({...incomeForm,workdays_per_month:event.target.value})}/></label>
+                <label>Dias presenciais/mês<input type="number" min="0" max="31" value={incomeForm.onsite_days_per_month} onChange={event=>setIncomeForm({...incomeForm,onsite_days_per_month:event.target.value})}/></label>
+                <label>Passagem de ida<input type="number" min="0" step="0.01" value={incomeForm.outbound_fare} onChange={event=>setIncomeForm({...incomeForm,outbound_fare:event.target.value})} placeholder="0,00"/></label>
+                <label>Passagem de volta<input type="number" min="0" step="0.01" value={incomeForm.return_fare} onChange={event=>setIncomeForm({...incomeForm,return_fare:event.target.value})} placeholder="0,00"/></label>
+                <label>VR por dia<input type="number" min="0" step="0.01" value={incomeForm.meal_benefit_daily} onChange={event=>setIncomeForm({...incomeForm,meal_benefit_daily:event.target.value})} placeholder="0,00"/></label>
+                <label>VA mensal<input type="number" min="0" step="0.01" value={incomeForm.food_benefit_monthly} onChange={event=>setIncomeForm({...incomeForm,food_benefit_monthly:event.target.value})} placeholder="0,00"/></label>
+                <label>Outros benefícios<input type="number" min="0" step="0.01" value={incomeForm.other_benefits_monthly} onChange={event=>setIncomeForm({...incomeForm,other_benefits_monthly:event.target.value})} placeholder="0,00"/></label>
+              </div>
+              <button className="auth-submit" disabled={incomeSaving}>{incomeSaving ? "Salvando..." : "Salvar minha renda"}</button>
+            </form>
+            <div className="income-results">
+              <article className="income-summary primary"><small>Entrada mensal esperada</small><strong>{displayMoney(Number(incomeProfile?.net_salary || 0))}</strong><span>Pagamento previsto para o dia {incomeProfile?.payday || "—"}</span></article>
+              <article className="income-summary"><small>Vale-transporte necessário</small><strong>{displayMoney(transportRequired)}</strong><span>{onsiteDays} dias presenciais</span></article>
+              <article className="income-summary"><small>Desconto máximo estimado</small><strong>{displayMoney(employeeTransportShare)}</strong><span>Menor valor entre o custo e 6% do salário-base</span></article>
+              <article className="income-summary"><small>Parte estimada da empresa</small><strong>{displayMoney(employerTransportShare)}</strong><span>Valor que excede sua participação</span></article>
+              <article className="income-summary"><small>Benefícios previstos</small><strong>{displayMoney(totalBenefits)}</strong><span>VT, VR, VA e outros benefícios cadastrados</span></article>
+              <p className="legal-note">Estimativa informativa. Regras de convenções coletivas e da sua empresa podem ser mais favoráveis.</p>
+            </div>
+          </div>}
           {active === "Configurações" && <div className="settings-grid">
-            <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade e consentimentos</h3><p>Revise ou revogue autorizações Open Finance no portal oficial do parceiro.</p><a href="https://meuportal.belvo.com/?mode=landing" target="_blank" rel="noreferrer">Gerenciar consentimentos</a></div></article>
-            <article className="panel settings-card"><RefreshCw size={24}/><div><h3>Sincronização</h3><p>O modo atual é sandbox gratuito e trabalha apenas com dados fictícios.</p><b>Ambiente: desenvolvimento</b></div></article>
+            <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
+            <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={()=>supabase.auth.signOut()}>Sair da conta</button></div></article>
           </div>}
         </section>}
       </section>
 
       <button className="floating-chat" onClick={() => setChat(true)}><MessageCircle size={24}/><span>1</span></button>
-
-      {connectModal && <div className="modal-overlay" onClick={()=>setConnectModal(false)}>
-        <form className="connect-modal" onSubmit={startOpenFinance} onClick={event=>event.stopPropagation()}>
-          <button className="modal-close" type="button" onClick={()=>setConnectModal(false)}><X size={19}/></button>
-          <span className="modal-icon"><Landmark size={24}/></span>
-          <p className="eyebrow">OPEN FINANCE · SANDBOX GRATUITO</p>
-          <h2>Teste a conexão bancária</h2>
-          <p className="modal-copy">Você será direcionado ao ambiente de testes do parceiro. Os dados bancários são fictícios e o sandbox não gera cobrança.</p>
-          <label>Nome completo</label>
-          <div className="field"><input value={ofName} onChange={event=>setOfName(event.target.value)} placeholder="Como consta no banco" autoComplete="name"/></div>
-          <label>CPF para o teste</label>
-          <div className="field"><input value={ofCpf} onChange={event=>setOfCpf(event.target.value)} placeholder="000.000.000-00" inputMode="numeric" autoComplete="off"/></div>
-          <label className="consent-check"><input type="checkbox" checked={ofConsent} onChange={event=>setOfConsent(event.target.checked)}/><span>Autorizo o uso temporário do nome e CPF para iniciar o consentimento e compartilhar contas e transações. Esses campos não serão armazenados pela Nexo.</span></label>
-          {ofError && <div className="auth-error">{ofError}</div>}
-          <button className="auth-submit" type="submit" disabled={ofLoading}>{ofLoading ? "Abrindo ambiente seguro..." : "Continuar no sandbox"}</button>
-          <small className="secure-caption"><ShieldCheck size={13}/> Nunca informe a senha do banco dentro da Nexo.</small>
-        </form>
-      </div>}
 
       {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
         <div className="chat" onClick={(e) => e.stopPropagation()}>
