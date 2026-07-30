@@ -90,6 +90,34 @@ function monthlyDate(firstDate, offset) {
   return new Date(year, month - 1 + offset, Math.min(day, lastDay)).toISOString().slice(0, 10);
 }
 
+function understandFinancialEntry(message) {
+  const normalized = message.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+  const isIncome = /\b(recebi|ganhei|caiu|depositaram|salario|renda)\b/.test(normalized);
+  const isExpense = /\b(comprei|gastei|paguei|custou|registrar|despesa|lanche|delivery)\b/.test(normalized);
+  if (!isIncome && !isExpense) return null;
+  const amountMatch = normalized.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/);
+  const amount = parseBrazilianNumber(amountMatch?.[1]);
+  if (amount <= 0) return null;
+  const categories = [
+    ["Alimentação", /\b(lanche|comida|delivery|restaurante|almoco|jantar|cafe|mercado)\b/],
+    ["Transporte", /\b(uber|99|onibus|metro|gasolina|combustivel|transporte)\b/],
+    ["Moradia", /\b(aluguel|condominio|energia|luz|agua|internet)\b/],
+    ["Saúde", /\b(remedio|farmacia|medico|consulta|saude)\b/],
+    ["Lazer", /\b(cinema|show|jogo|passeio|lazer)\b/]
+  ];
+  const category = categories.find(([, pattern]) => pattern.test(normalized))?.[0] || (isIncome ? "Receita" : "Outros");
+  const occurredAt = new Date();
+  if (/\bontem\b/.test(normalized)) occurredAt.setDate(occurredAt.getDate() - 1);
+  const description = message
+    .replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/i, "")
+    .replace(/\b(hoje|ontem)\b/gi, "").replace(/\s+/g, " ").trim();
+  return {
+    direction: isIncome ? "income" : "expense", amount, category,
+    description: (description || (isIncome ? "Receita informada no chat" : "Despesa informada no chat")).slice(0, 160),
+    occurred_at: occurredAt.toISOString()
+  };
+}
+
 export default function Dashboard() {
   const [authenticated, setAuthenticated] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
@@ -104,6 +132,7 @@ export default function Dashboard() {
   const [active, setActive] = useState("Início");
   const [chat, setChat] = useState(false);
   const [input, setInput] = useState("");
+  const [pendingEntry, setPendingEntry] = useState(null);
   const [messages, setMessages] = useState([
     { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
   ]);
@@ -131,6 +160,38 @@ export default function Dashboard() {
     setInput("");
     if (!supabase) {
       setMessages((m) => [...m, { from: "ai", text: "Conecte sua conta para consultar seus dados financeiros." }]);
+      return;
+    }
+    const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (pendingEntry) {
+      if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
+        const { data: userData } = await supabase.auth.getUser();
+        const { error } = await supabase.from("transactions").insert({
+          ...pendingEntry, user_id: userData.user?.id, source: "manual", pending: false,
+          metadata: { registered_via: "app_chat" }
+        });
+        if (error) {
+          setMessages((m) => [...m, { from: "ai", text: "Não consegui salvar essa movimentação. Confira sua conexão e tente novamente." }]);
+        } else {
+          setMessages((m) => [...m, { from: "ai", text: `Pronto! ${pendingEntry.direction === "income" ? "Receita" : "Despesa"} de ${money(pendingEntry.amount)} registrada em ${pendingEntry.category}.` }]);
+          setDataVersion((version) => version + 1);
+        }
+        setPendingEntry(null);
+        return;
+      }
+      if (/^(nao|n|cancelar|cancela)$/.test(answer)) {
+        setPendingEntry(null);
+        setMessages((m) => [...m, { from: "ai", text: "Tudo bem, não registrei nada." }]);
+        return;
+      }
+      setMessages((m) => [...m, { from: "ai", text: "Responda “sim” para registrar ou “não” para cancelar." }]);
+      return;
+    }
+    const understoodEntry = understandFinancialEntry(text);
+    if (understoodEntry) {
+      setPendingEntry(understoodEntry);
+      const date = new Date(understoodEntry.occurred_at).toLocaleDateString("pt-BR");
+      setMessages((m) => [...m, { from: "ai", text: `Entendi: ${understoodEntry.direction === "income" ? "receita" : "despesa"} de ${money(understoodEntry.amount)}, categoria ${understoodEntry.category}, em ${date}. Posso registrar? Responda “sim” ou “não”.` }]);
       return;
     }
     const { data, error } = await supabase.functions.invoke("financial-ai", { body: { question: text } });
@@ -797,7 +858,7 @@ export default function Dashboard() {
             <div className="whatsapp-note">Experiência integrada ao WhatsApp</div>
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>09:{42+i}</small></div>)}
             <div className="quick-replies">
-              {["Como economizar mais?", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
+              {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
           <div className="chat-input"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Pergunte sobre suas finanças..."/><button onClick={()=>send()}><Send size={18}/></button></div>
