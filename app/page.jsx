@@ -5,7 +5,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
-  Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
+  FileUp, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
@@ -29,6 +29,67 @@ function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 }
 
+function parseBrazilianNumber(value) {
+  const clean = String(value || "").replace(/[R$\s]/g, "");
+  const normalized = clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean;
+  const number = Number(normalized);
+  return Number.isFinite(number) ? number : 0;
+}
+
+function parseCsvLine(line, delimiter) {
+  const fields = [];
+  let value = "";
+  let quoted = false;
+  for (let index = 0; index < line.length; index += 1) {
+    const char = line[index];
+    if (char === '"' && line[index + 1] === '"') { value += '"'; index += 1; }
+    else if (char === '"') quoted = !quoted;
+    else if (char === delimiter && !quoted) { fields.push(value.trim()); value = ""; }
+    else value += char;
+  }
+  fields.push(value.trim());
+  return fields;
+}
+
+function normalizeDate(value) {
+  const raw = String(value || "").trim();
+  const br = raw.match(/^(\d{2})[/-](\d{2})[/-](\d{4})/);
+  if (br) return `${br[3]}-${br[2]}-${br[1]}T12:00:00.000Z`;
+  const iso = raw.match(/^(\d{4})(\d{2})(\d{2})|^(\d{4})-(\d{2})-(\d{2})/);
+  if (iso) return iso[1] ? `${iso[1]}-${iso[2]}-${iso[3]}T12:00:00.000Z` : `${iso[4]}-${iso[5]}-${iso[6]}T12:00:00.000Z`;
+  const parsed = new Date(raw);
+  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
+}
+
+function parseBankFile(text, extension) {
+  if (extension === "ofx") {
+    return [...text.matchAll(/<STMTTRN>([\s\S]*?)(?=<STMTTRN>|<\/BANKTRANLIST>|$)/gi)].map((match, index) => {
+      const tag = (name) => match[1].match(new RegExp(`<${name}>([^<\\r\\n]+)`, "i"))?.[1]?.trim();
+      const signed = parseBrazilianNumber(tag("TRNAMT"));
+      return { date: normalizeDate(tag("DTPOSTED")), description: tag("NAME") || tag("MEMO") || "Movimentação bancária", signed, ref: tag("FITID") || `ofx-${index}` };
+    }).filter((row) => row.date && row.signed !== 0);
+  }
+  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean);
+  if (lines.length < 2) return [];
+  const delimiter = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ";" : ",";
+  const headers = parseCsvLine(lines[0], delimiter).map((header) => header.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
+  const find = (...names) => headers.findIndex((header) => names.some((name) => header === name || header.includes(name)));
+  const dateIndex = find("data", "date");
+  const descriptionIndex = find("descricao", "historico", "description", "memo");
+  const amountIndex = find("valor", "amount", "quantia");
+  if ([dateIndex, descriptionIndex, amountIndex].some((index) => index < 0)) return [];
+  return lines.slice(1).map((line, index) => {
+    const fields = parseCsvLine(line, delimiter);
+    return { date: normalizeDate(fields[dateIndex]), description: fields[descriptionIndex] || "Movimentação bancária", signed: parseBrazilianNumber(fields[amountIndex]), ref: `csv-${index}` };
+  }).filter((row) => row.date && row.signed !== 0);
+}
+
+function monthlyDate(firstDate, offset) {
+  const [year, month, day] = firstDate.split("-").map(Number);
+  const lastDay = new Date(year, month + offset, 0).getDate();
+  return new Date(year, month - 1 + offset, Math.min(day, lastDay)).toISOString().slice(0, 10);
+}
+
 export default function Dashboard() {
   const [authenticated, setAuthenticated] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
@@ -46,11 +107,16 @@ export default function Dashboard() {
   const [messages, setMessages] = useState([
     { from: "ai", text: "Oi, Ana! 👋 Vi que você economizou R$ 620 este mês. Quer uma sugestão para chegar mais rápido na sua meta de viagem?" }
   ]);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [incomeProfile, setIncomeProfile] = useState(null);
   const [incomeSaving, setIncomeSaving] = useState(false);
+  const [dataVersion, setDataVersion] = useState(0);
+  const [importing, setImporting] = useState(false);
+  const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
+  const [installmentSaving, setInstallmentSaving] = useState(false);
+  const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
     workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "",
@@ -128,19 +194,25 @@ export default function Dashboard() {
     let mounted = true;
     const loadFinancialData = async () => {
       setDataLoading(true);
-      const [accounts, entries, goals, obligations, income] = await Promise.all([
+      const [accounts, entries, goals, obligations, income, imports, plans, installments] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
         supabase.from("recurring_obligations").select("*").eq("status", "active").order("next_due_date"),
-        supabase.from("income_profiles").select("*").maybeSingle()
+        supabase.from("income_profiles").select("*").maybeSingle(),
+        supabase.from("bank_imports").select("*").order("imported_at", { ascending: false }).limit(10),
+        supabase.from("installment_plans").select("*").order("created_at", { ascending: false }),
+        supabase.from("installments").select("*").order("due_date")
       ]);
       if (mounted) {
         setLiveData({
           accounts: accounts.data || [],
           transactions: entries.data || [],
           goals: goals.data || [],
-          obligations: obligations.data || []
+          obligations: obligations.data || [],
+          imports: imports.data || [],
+          plans: plans.data || [],
+          installments: installments.data || []
         });
         setIncomeProfile(income.data || null);
         if (income.data) setIncomeForm({
@@ -166,9 +238,12 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "financial_goals" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "recurring_obligations" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "income_profiles" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "bank_imports" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "installment_plans" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "installments" }, loadFinancialData)
       .subscribe();
     return () => { mounted = false; supabase.removeChannel(realtime); };
-  }, [authenticated]);
+  }, [authenticated, dataVersion]);
 
   const authenticate = async (event) => {
     event.preventDefault();
@@ -246,6 +321,107 @@ export default function Dashboard() {
     }
     setIncomeProfile(data);
     setNotice("Renda e benefícios atualizados com segurança.");
+  };
+
+  const importBankStatement = async (event) => {
+    event.preventDefault();
+    if (!importForm.file || !importForm.institution.trim() || !importForm.account.trim()) {
+      setNotice("Escolha um arquivo e identifique o banco e a conta."); return;
+    }
+    const extension = importForm.file.name.split(".").pop()?.toLowerCase();
+    if (!["csv", "ofx"].includes(extension)) { setNotice("Use um extrato no formato OFX ou CSV."); return; }
+    setImporting(true);
+    try {
+      const text = await importForm.file.text();
+      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const fingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
+      const rows = parseBankFile(text, extension);
+      if (!rows.length) throw new Error("Não encontrei data, descrição e valor válidos no arquivo.");
+      const { data: userData } = await supabase.auth.getUser();
+      const user = userData.user;
+      if (!user) throw new Error("Sua sessão expirou. Entre novamente.");
+      const duplicate = await supabase.from("bank_imports").select("id").eq("file_fingerprint", fingerprint).maybeSingle();
+      if (duplicate.data) throw new Error("Este mesmo extrato já foi importado.");
+      let account = liveData.accounts.find((item) =>
+        item.institution_name.toLowerCase() === importForm.institution.trim().toLowerCase()
+        && item.account_label.toLowerCase() === importForm.account.trim().toLowerCase()
+      );
+      if (!account) {
+        const created = await supabase.from("financial_accounts").insert({
+          user_id: user.id, institution_name: importForm.institution.trim(), account_label: importForm.account.trim(),
+          account_type: "checking", current_balance: 0, currency: "BRL", connection_status: "manual"
+        }).select().single();
+        if (created.error) throw created.error;
+        account = created.data;
+      }
+      const payload = rows.map((row) => ({
+        user_id: user.id, account_id: account.id, direction: row.signed > 0 ? "income" : "expense",
+        amount: Math.abs(row.signed), description: row.description.slice(0, 240), category: "Importado",
+        occurred_at: row.date, pending: false, source: "manual", external_ref: `import:${fingerprint}:${row.ref}`
+      }));
+      const inserted = await supabase.from("transactions").insert(payload);
+      if (inserted.error) throw inserted.error;
+      const registered = await supabase.from("bank_imports").insert({
+        user_id: user.id, account_id: account.id, file_type: extension, file_fingerprint: fingerprint,
+        imported_rows: payload.length, skipped_rows: 0
+      });
+      if (registered.error) throw registered.error;
+      setImportForm({ institution: "", account: "", file: null });
+      setDataVersion((version) => version + 1);
+      setNotice(`${payload.length} movimentações importadas. O arquivo original não foi armazenado.`);
+    } catch (error) {
+      setNotice(error?.message || "Não foi possível importar o extrato.");
+    } finally { setImporting(false); }
+  };
+
+  const createInstallmentPlan = async (event) => {
+    event.preventDefault();
+    const total = parseBrazilianNumber(installmentForm.total);
+    const count = Number(installmentForm.count);
+    if (!installmentForm.title.trim() || total <= 0 || count < 2 || !installmentForm.firstDueDate) {
+      setNotice("Preencha nome, valor, quantidade e primeira data de vencimento."); return;
+    }
+    setInstallmentSaving(true);
+    try {
+      const { data: userData } = await supabase.auth.getUser();
+      const user = userData.user;
+      if (!user) throw new Error("Sua sessão expirou. Entre novamente.");
+      const created = await supabase.from("installment_plans").insert({
+        user_id: user.id, title: installmentForm.title.trim(), category: installmentForm.category.trim() || null,
+        total_amount: total, total_installments: count, first_due_date: installmentForm.firstDueDate
+      }).select().single();
+      if (created.error) throw created.error;
+      const totalCents = Math.round(total * 100);
+      const baseCents = Math.floor(totalCents / count);
+      const remainder = totalCents % count;
+      const rows = Array.from({ length: count }, (_, index) => ({
+        user_id: user.id, plan_id: created.data.id, installment_number: index + 1,
+        due_date: monthlyDate(installmentForm.firstDueDate, index),
+        amount: (baseCents + (index < remainder ? 1 : 0)) / 100
+      }));
+      const result = await supabase.from("installments").insert(rows);
+      if (result.error) {
+        await supabase.from("installment_plans").delete().eq("id", created.data.id);
+        throw result.error;
+      }
+      setInstallmentForm({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
+      setDataVersion((version) => version + 1);
+      setNotice("Parcelamento criado e salvo em tempo real.");
+    } catch (error) {
+      setNotice(error?.message || "Não foi possível criar o parcelamento.");
+    } finally { setInstallmentSaving(false); }
+  };
+
+  const toggleInstallmentPaid = async (installment) => {
+    const paid = installment.status === "paid";
+    const result = await supabase.from("installments").update({
+      status: paid ? "pending" : "paid", paid_at: paid ? null : new Date().toISOString(), updated_at: new Date().toISOString()
+    }).eq("id", installment.id);
+    if (result.error) { setNotice("Não foi possível atualizar a parcela."); return; }
+    const siblings = liveData.installments.filter((item) => item.plan_id === installment.plan_id);
+    const allPaid = siblings.every((item) => item.id === installment.id ? !paid : item.status === "paid");
+    await supabase.from("installment_plans").update({ status: allPaid ? "completed" : "active", updated_at: new Date().toISOString() }).eq("id", installment.plan_id);
+    setDataVersion((version) => version + 1);
   };
 
   if (authMode === "reset") {
@@ -501,11 +677,21 @@ export default function Dashboard() {
                 <span><Wallet size={20}/></span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{displayMoney(Number(account.current_balance || 0))}</strong>
                 <em>{account.connection_status}</em>
               </article>)}
-              {liveData.accounts.length === 0 && <div className="empty-state wide">Nenhuma conta cadastrada. A importação OFX/CSV será adicionada no próximo pacote.</div>}
+              {liveData.accounts.length === 0 && <div className="empty-state wide">Nenhuma conta cadastrada. Importe um extrato OFX/CSV na área de Transações.</div>}
             </div>
           </>}
           {active === "Transações" && <>
             <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Entradas e saídas consolidadas de todas as contas.</p></div><span className="result-count">{liveData.transactions.length} registros</span></div>
+            <form className="panel import-panel" onSubmit={importBankStatement}>
+              <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
+              <div className="import-fields">
+                <label>Banco<input value={importForm.institution} onChange={(event)=>setImportForm({...importForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
+                <label>Nome da conta<input value={importForm.account} onChange={(event)=>setImportForm({...importForm,account:event.target.value})} placeholder="Ex.: Conta principal"/></label>
+                <label className="file-field">Arquivo OFX/CSV<input type="file" accept=".ofx,.csv,text/csv,application/x-ofx" onChange={(event)=>setImportForm({...importForm,file:event.target.files?.[0] || null})}/><span>{importForm.file?.name || "Selecionar arquivo"}</span></label>
+                <button className="auth-submit import-button" disabled={importing}>{importing ? "Importando..." : "Importar com segurança"}</button>
+              </div>
+              <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
+            </form>
             <div className="panel transactions transaction-list">
               {liveData.transactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
@@ -515,7 +701,38 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Planejamento" && <>
-            <div className="section-toolbar"><div><h2>Próximos compromissos</h2><p>Assinaturas, parcelas e cobranças recorrentes identificadas.</p></div></div>
+            <div className="section-toolbar"><div><h2>Parcelas e compromissos</h2><p>Acompanhe o que foi pago, o que está pendente e o que já venceu.</p></div></div>
+            <form className="panel installment-form" onSubmit={createInstallmentPlan}>
+              <div className="panel-head"><div><h3>Novo parcelamento</h3><p>O valor total é dividido em centavos exatos, sem diferença no fechamento.</p></div><Plus size={20}/></div>
+              <div className="installment-fields">
+                <label>Descrição<input value={installmentForm.title} onChange={(event)=>setInstallmentForm({...installmentForm,title:event.target.value})} placeholder="Ex.: Notebook"/></label>
+                <label>Categoria<input value={installmentForm.category} onChange={(event)=>setInstallmentForm({...installmentForm,category:event.target.value})} placeholder="Ex.: Eletrônicos"/></label>
+                <label>Valor total<input inputMode="decimal" value={installmentForm.total} onChange={(event)=>setInstallmentForm({...installmentForm,total:event.target.value})} placeholder="0,00"/></label>
+                <label>Parcelas<input type="number" min="2" max="240" value={installmentForm.count} onChange={(event)=>setInstallmentForm({...installmentForm,count:event.target.value})}/></label>
+                <label>Primeiro vencimento<input type="date" value={installmentForm.firstDueDate} onChange={(event)=>setInstallmentForm({...installmentForm,firstDueDate:event.target.value})}/></label>
+                <button className="auth-submit import-button" disabled={installmentSaving}>{installmentSaving ? "Criando..." : "Criar parcelas"}</button>
+              </div>
+            </form>
+            <div className="installment-plans">
+              {liveData.plans.map((plan) => {
+                const planInstallments = liveData.installments.filter((item) => item.plan_id === plan.id);
+                const paidCount = planInstallments.filter((item) => item.status === "paid").length;
+                const overdueCount = planInstallments.filter((item) => item.status !== "paid" && item.status !== "cancelled" && new Date(`${item.due_date}T23:59:59`) < new Date()).length;
+                return <article className="panel installment-plan" key={plan.id}>
+                  <div className="installment-plan-head"><div><h3>{plan.title}</h3><p>{plan.category || "Sem categoria"} · {paidCount} de {plan.total_installments} pagas</p></div><strong>{displayMoney(Number(plan.total_amount))}</strong></div>
+                  <div className="installment-statuses"><span className="paid">{paidCount} pagas</span><span>{plan.total_installments - paidCount - overdueCount} pendentes</span>{overdueCount > 0 && <span className="overdue">{overdueCount} atrasadas</span>}</div>
+                  <div className="installment-list">{planInstallments.map((item) => {
+                    const overdue = item.status !== "paid" && new Date(`${item.due_date}T23:59:59`) < new Date();
+                    return <div className={`installment-row ${item.status === "paid" ? "is-paid" : overdue ? "is-overdue" : ""}`} key={item.id}>
+                      <button type="button" onClick={()=>toggleInstallmentPaid(item)} aria-label={item.status === "paid" ? "Marcar como pendente" : "Marcar como paga"}>{item.status === "paid" ? <CheckCircle2 size={19}/> : <span/>}</button>
+                      <div><b>Parcela {item.installment_number}/{plan.total_installments}</b><small>{new Date(`${item.due_date}T12:00:00`).toLocaleDateString("pt-BR")}{overdue ? " · atrasada" : item.status === "paid" ? " · paga" : " · pendente"}</small></div>
+                      <strong>{displayMoney(Number(item.amount))}</strong>
+                    </div>;
+                  })}</div>
+                </article>;
+              })}
+              {!dataLoading && liveData.plans.length === 0 && <div className="empty-state">Nenhum parcelamento cadastrado.</div>}
+            </div>
             <div className="planning-grid">
               <div className="panel">
                 <div className="panel-head"><div><h3>Agenda financeira</h3><p>Valores previstos</p></div><CalendarRange size={20}/></div>

@@ -28,12 +28,12 @@ Deno.serve(async (request: Request) => {
   if (userError || !user) return json({ error: "Sessão inválida" }, 401);
 
   const body = await request.json().catch(() => ({}));
-  const question = String(body.question || "").trim().slice(0, 500);
+  let question = String(body.question || "").trim().slice(0, 500);
   if (!question) return json({ error: "Pergunta obrigatória" }, 400);
 
   const since = new Date();
   since.setMonth(since.getMonth() - 12);
-  const [transactionResult, incomeResult] = await Promise.all([
+  const [transactionResult, incomeResult, installmentResult] = await Promise.all([
     supabase.from("transactions")
       .select("direction,amount,category,occurred_at,pending")
       .gte("occurred_at", since.toISOString())
@@ -41,11 +41,25 @@ Deno.serve(async (request: Request) => {
       .limit(2000),
     supabase.from("income_profiles")
       .select("employment_type,gross_salary,net_salary,payday,workdays_per_month,onsite_days_per_month,outbound_fare,return_fare,meal_benefit_daily,food_benefit_monthly,other_benefits_monthly")
-      .maybeSingle()
+      .maybeSingle(),
+    supabase.from("installments")
+      .select("amount,due_date,status,installment_number,installment_plans(title,total_installments)")
+      .order("due_date")
+      .limit(500)
   ]);
-  if (transactionResult.error || incomeResult.error) {
+  if (transactionResult.error || incomeResult.error || installmentResult.error) {
     return json({ error: "Não foi possível consultar os dados autorizados" }, 500);
   }
+
+  const installments = (installmentResult.data || []).map((item) => ({
+    title: item.installment_plans?.title || "Parcelamento",
+    number: item.installment_number,
+    total: item.installment_plans?.total_installments,
+    amount: Number(item.amount),
+    dueDate: item.due_date,
+    status: item.status
+  }));
+  question += `\nResumo de parcelas cadastradas: ${JSON.stringify(installments)}`;
 
   const monthlyTransactions: Record<string, { income: number; expense: number; categories: Record<string, number> }> = {};
   for (const entry of transactionResult.data || []) {
@@ -119,10 +133,11 @@ Deno.serve(async (request: Request) => {
     action: "analyze_aggregates",
     resource_type: "financial_summary",
     purpose: "answer_user_question",
-    fields_accessed: ["monthly_transactions", "income_and_benefits_summary"],
+    fields_accessed: ["monthly_transactions", "income_and_benefits_summary", "installments_summary"],
     metadata_redacted: {
       months: Object.keys(monthlyTransactions).length,
-      has_income_profile: Boolean(incomeAndBenefits)
+      has_income_profile: Boolean(incomeAndBenefits),
+      installments: installments.length
     }
   });
   return json({ answer, model: "gemini-3.5-flash", privacy: "aggregated_only" });
