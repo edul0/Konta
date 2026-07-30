@@ -2,8 +2,9 @@ import { useMemo, useState } from "react";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, ChevronDown, ChevronRight,
   CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
-  MessageCircle, MoreHorizontal, PiggyBank, Plus, Search, Send, Settings,
-  ShieldCheck, Sparkles, Target, TrendingUp, Wallet, X
+  Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
+  Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
+  Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 
@@ -25,6 +26,11 @@ function money(value) {
 }
 
 export default function Dashboard() {
+  const [authenticated, setAuthenticated] = useState(false);
+  const [authMode, setAuthMode] = useState("login");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [authError, setAuthError] = useState("");
   const [hidden, setHidden] = useState(false);
   const [period, setPeriod] = useState("Este mês");
   const [active, setActive] = useState("Início");
@@ -40,6 +46,54 @@ export default function Dashboard() {
     setMessages((m) => [...m, { from: "user", text }, { from: "ai", text: "Boa! Pelos seus gastos atuais, você pode separar R$ 350 hoje sem comprometer as contas do mês. Posso simular o impacto na sua meta." }]);
     setInput("");
   };
+
+  const authenticate = (event) => {
+    event.preventDefault();
+    if (!email.includes("@") || password.length < 6) {
+      setAuthError("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.");
+      return;
+    }
+    setAuthError("");
+    setAuthenticated(true);
+  };
+
+  if (!authenticated) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-brand">
+          <div className="auth-brand-inner">
+            <div className="brand auth-logo"><span className="brand-mark">n</span><span>nexo</span></div>
+            <span className="auth-kicker"><ShieldCheck size={16}/> Segurança desde o primeiro acesso</span>
+            <h1>Seu dinheiro.<br/>Sob seu controle.</h1>
+            <p>Open Finance e inteligência artificial para organizar sua vida financeira com privacidade.</p>
+            <div className="security-points">
+              <span><LockKeyhole size={17}/> Criptografia em todas as conexões</span>
+              <span><Fingerprint size={17}/> Acesso protegido por biometria</span>
+              <span><EyeOff size={17}/> Nenhuma senha bancária armazenada</span>
+            </div>
+          </div>
+        </section>
+        <section className="auth-form-wrap">
+          <form className="auth-form" onSubmit={authenticate}>
+            <div className="mobile-auth-logo"><span className="brand-mark">n</span><b>nexo</b></div>
+            <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : "COMECE AGORA"}</p>
+            <h2>{authMode === "login" ? "Entre na sua conta" : "Crie sua conta"}</h2>
+            <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : "Leva menos de dois minutos."}</p>
+            <label>E-mail</label>
+            <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
+            <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button">Esqueci minha senha</button>}</div>
+            <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+            {authError && <div className="auth-error">{authError}</div>}
+            <button className="auth-submit" type="submit">{authMode === "login" ? "Entrar com segurança" : "Criar conta segura"}</button>
+            <button className="biometric" type="button" onClick={()=>setAuthenticated(true)}><Fingerprint size={21}/> Entrar com biometria <small>demonstração</small></button>
+            <div className="auth-divider"><span>ou</span></div>
+            <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
+            <small className="privacy-note"><ShieldCheck size={13}/> Este MVP usa dados demonstrativos. A autenticação de produção será validada exclusivamente no servidor.</small>
+          </form>
+        </section>
+      </main>
+    );
+  }
 
   return (
     <main className="app-shell">
