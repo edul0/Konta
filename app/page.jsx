@@ -1,5 +1,3 @@
-"use client";
-
 import { useMemo, useState } from "react";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, ChevronDown, ChevronRight,
