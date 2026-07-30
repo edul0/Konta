@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { hydrateSession, login, onAuthChange, signup } from "@netlify/identity";
+import { isSupabaseConfigured, supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -51,9 +51,12 @@ export default function Dashboard() {
   };
 
   useEffect(() => {
-    if (!import.meta.env.VITE_NETLIFY_IDENTITY_ENABLED) return;
-    hydrateSession().then((user) => setAuthenticated(Boolean(user))).catch(() => {});
-    return onAuthChange((user) => setAuthenticated(Boolean(user)));
+    if (!supabase) return;
+    supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
+    const { data: listener } = supabase.auth.onAuthStateChange((_event, session) => {
+      setAuthenticated(Boolean(session));
+    });
+    return () => listener.subscription.unsubscribe();
   }, []);
 
   const authenticate = async (event) => {
@@ -63,20 +66,20 @@ export default function Dashboard() {
       return;
     }
     setAuthError("");
-    if (!import.meta.env.VITE_NETLIFY_IDENTITY_ENABLED) {
+    if (!isSupabaseConfigured) {
       setAuthenticated(true);
       return;
     }
     setAuthLoading(true);
-    try {
-      await (authMode === "login" ? login(email, password) : signup(email, password));
-    } catch (error) {
-      setAuthError(error.message || "Não foi possível autenticar.");
-      setAuthLoading(false);
+    const result = authMode === "login"
+      ? await supabase.auth.signInWithPassword({ email, password })
+      : await supabase.auth.signUp({ email, password });
+    setAuthLoading(false);
+    if (result.error) {
+      setAuthError(result.error.message);
       return;
     }
-    setAuthLoading(false);
-    if (authMode === "signup") {
+    if (authMode === "signup" && !result.data.session) {
       setAuthError("Conta criada. Confirme o e-mail para entrar com segurança.");
       return;
     }
