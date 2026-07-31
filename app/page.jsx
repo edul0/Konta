@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
-import { supabase } from "../src/lib/supabase";
+import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -346,13 +346,13 @@ export default function Dashboard() {
     }
     setAuthLoading(true);
     if (authMode === "recovery") {
-      const recoveryOptions = Capacitor.isNativePlatform()
-        ? { redirectTo: getNativeAuthCallbackUrl(true) }
+      const recoveryRedirect = Capacitor.isNativePlatform()
+        ? getNativeAuthCallbackUrl(true)
         : undefined;
-      const { error } = await supabase.auth.resetPasswordForEmail(email, recoveryOptions);
+      const { error } = await requestPasswordRecovery(email, recoveryRedirect);
       setAuthLoading(false);
       if (error) setAuthError(error.message);
-      else setAuthMessage("Enviamos um link seguro. Abra-o neste dispositivo para criar uma nova senha.");
+      else setAuthMessage("Enviamos um link seguro. Use somente o e-mail mais recente para criar uma nova senha.");
       return;
     }
     const result = authMode === "login"
