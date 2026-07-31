@@ -16,7 +16,9 @@ export const supabase = isSupabaseConfigured
         persistSession: true,
         autoRefreshToken: true,
         detectSessionInUrl: false,
-        flowType: "pkce"
+        // This is a client-only app. The implicit flow keeps email recovery
+        // working when the link opens in a new tab or another browser context.
+        flowType: "implicit"
       },
       realtime: { params: { eventsPerSecond: 5 } }
     })
