@@ -9,7 +9,7 @@ import {
   FileUp, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
-import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
+import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
 const getNativeAuthCallbackUrl = (recovery = false) =>
@@ -895,6 +895,32 @@ export default function Dashboard() {
       sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
     return { name: date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""), value };
   });
+  const reportExpenses = liveData.transactions.filter((entry) => entry.direction === "expense");
+  const expenseTotal = reportExpenses.reduce((sum, entry) => sum + Number(entry.amount), 0);
+  const categoryMap = reportExpenses.reduce((map, entry) => {
+    const category = entry.category?.trim() || "Outros";
+    map[category] = (map[category] || 0) + Number(entry.amount);
+    return map;
+  }, {});
+  const categoryColors = ["#168b61", "#4f86d9", "#e18a45", "#8b68bd", "#df6e5b", "#54a8a1", "#c5a43b", "#77827c"];
+  const categoryReportData = Object.entries(categoryMap).map(([name, value], index) => ({
+    name, value, color: categoryColors[index % categoryColors.length],
+    percentage: expenseTotal > 0 ? Math.round(value / expenseTotal * 100) : 0
+  })).sort((a, b) => b.value - a.value);
+  const monthlyReportData = Array.from({ length: 6 }, (_, offset) => {
+    const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
+    const entries = liveData.transactions.filter((entry) => {
+      const occurred = new Date(entry.occurred_at);
+      return occurred.getMonth() === date.getMonth() && occurred.getFullYear() === date.getFullYear();
+    });
+    return {
+      name: date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""),
+      receitas: entries.filter((entry) => entry.direction === "income").reduce((sum, entry) => sum + Number(entry.amount), 0),
+      despesas: entries.filter((entry) => entry.direction === "expense").reduce((sum, entry) => sum + Number(entry.amount), 0)
+    };
+  });
+  const topExpenses = [...reportExpenses].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 6);
+  const averageExpense = reportExpenses.length ? expenseTotal / reportExpenses.length : 0;
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   const manualEntryPanel = (
@@ -929,7 +955,7 @@ export default function Dashboard() {
         <nav>
           {[
             ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
-            ["Planejamento", Target], ["Renda", CircleDollarSign]
+            ["Planejamento", Target], ["Relatórios", LayoutGrid], ["Renda", CircleDollarSign]
           ].map(([label, Icon]) => (
             <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
               <Icon size={19}/><span>{label}</span>
@@ -1068,6 +1094,34 @@ export default function Dashboard() {
               {!dataLoading && liveData.transactions.length === 0 && <div className="empty-state">Nenhuma transação sincronizada.</div>}
             </div>
           </>}
+          {active === "Relatórios" && <div className="reports-page">
+            <div className="section-toolbar"><div><h2>Relatórios financeiros</h2><p>Entenda para onde seu dinheiro está indo com base nas movimentações reais.</p></div><span className="result-count">{reportExpenses.length} gastos analisados</span></div>
+            <div className="report-summary-grid">
+              <article className="report-summary"><small>Total gasto</small><strong>{displayMoney(expenseTotal)}</strong><span>Em todo o histórico registrado</span></article>
+              <article className="report-summary"><small>Gasto médio</small><strong>{displayMoney(averageExpense)}</strong><span>Por movimentação de saída</span></article>
+              <article className="report-summary"><small>Maior categoria</small><strong>{categoryReportData[0]?.name || "—"}</strong><span>{categoryReportData[0] ? displayMoney(categoryReportData[0].value) : "Sem gastos"}</span></article>
+              <article className="report-summary primary"><small>Saldo registrado</small><strong>{displayMoney(balance)}</strong><span>Receitas menos despesas</span></article>
+            </div>
+            <div className="report-grid">
+              <section className="panel category-chart-panel">
+                <div className="panel-head"><div><h3>Gastos por categoria</h3><p>Comida, eletrônicos, boletos e outras categorias</p></div><LayoutGrid size={20}/></div>
+                {categoryReportData.length ? <div className="category-report-content">
+                  <div className="pie-wrap"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={categoryReportData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={88} paddingAngle={3}>{categoryReportData.map((item)=><Cell key={item.name} fill={item.color}/>)}</Pie><Tooltip formatter={(value)=>money(value)}/></PieChart></ResponsiveContainer><div><b>{categoryReportData.length}</b><small>categorias</small></div></div>
+                  <div className="category-legend">{categoryReportData.map((item)=><div key={item.name}><i style={{background:item.color}}/><span>{item.name}<small>{item.percentage}% do total</small></span><b>{displayMoney(item.value)}</b></div>)}</div>
+                </div> : <div className="empty-state">Registre gastos com categorias para gerar este gráfico.</div>}
+              </section>
+              <section className="panel evolution-chart-panel">
+                <div className="panel-head"><div><h3>Receitas x despesas</h3><p>Evolução dos últimos seis meses</p></div></div>
+                <div className="report-bar-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthlyReportData} margin={{top:15,right:5,left:-20,bottom:0}}><CartesianGrid vertical={false} stroke="#edf0ed"/><XAxis dataKey="name" axisLine={false} tickLine={false}/><YAxis axisLine={false} tickLine={false} tick={{fontSize:10}}/><Tooltip formatter={(value)=>money(value)}/><Bar dataKey="receitas" name="Receitas" fill="#168b61" radius={[5,5,0,0]}/><Bar dataKey="despesas" name="Despesas" fill="#df6e5b" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer></div>
+                <div className="chart-key"><span><i className="income-key"/>Receitas</span><span><i className="expense-key"/>Despesas</span></div>
+              </section>
+            </div>
+            <section className="panel top-expenses-panel">
+              <div className="panel-head"><div><h3>Maiores gastos</h3><p>As movimentações que mais pesaram no orçamento</p></div></div>
+              {topExpenses.map((entry,index)=><div className="expense-ranking" key={entry.id}><span>{index+1}</span><div><b>{entry.description}</b><small>{entry.category || "Outros"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><strong>{displayMoney(Number(entry.amount))}</strong><div className="expense-share"><i style={{width:`${expenseTotal ? Number(entry.amount)/expenseTotal*100 : 0}%`}}/></div></div>)}
+              {!topExpenses.length && <div className="empty-state">Nenhum gasto registrado para analisar.</div>}
+            </section>
+          </div>}
           {active === "Planejamento" && <>
             <div className="section-toolbar"><div><h2>Parcelas e compromissos</h2><p>Acompanhe o que foi pago, o que está pendente e o que já venceu.</p></div></div>
             <div className="planning-tools">
