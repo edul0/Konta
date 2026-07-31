@@ -6,7 +6,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
-  FileUp, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
+  FileUp, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
@@ -141,6 +141,8 @@ export default function Dashboard() {
   const [installmentSaving, setInstallmentSaving] = useState(false);
   const [manualEntrySaving, setManualEntrySaving] = useState(false);
   const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", date: new Date().toISOString().slice(0, 10) });
+  const [editingEntry, setEditingEntry] = useState(null);
+  const [editEntrySaving, setEditEntrySaving] = useState(false);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -482,6 +484,46 @@ export default function Dashboard() {
     setNotice(`${wasIncome ? "Recebimento" : "Gasto"} registrado com sucesso.`);
   };
 
+  const openEntryEditor = (entry) => setEditingEntry({
+    id: entry.id,
+    direction: entry.direction,
+    amount: String(entry.amount),
+    description: entry.description,
+    category: entry.category || "",
+    date: new Date(entry.occurred_at).toISOString().slice(0, 10)
+  });
+
+  const updateEntry = async (event) => {
+    event.preventDefault();
+    const amount = parseBrazilianNumber(editingEntry?.amount);
+    if (!editingEntry || amount <= 0 || !editingEntry.description.trim() || !editingEntry.date) {
+      setNotice("Preencha valor, descrição e data para salvar a correção.");
+      return;
+    }
+    setEditEntrySaving(true);
+    const { error } = await supabase.from("transactions").update({
+      direction: editingEntry.direction,
+      amount,
+      description: editingEntry.description.trim(),
+      category: editingEntry.category.trim() || (editingEntry.direction === "income" ? "Receita" : "Outros"),
+      occurred_at: new Date(`${editingEntry.date}T12:00:00`).toISOString(),
+      updated_at: new Date().toISOString()
+    }).eq("id", editingEntry.id);
+    setEditEntrySaving(false);
+    if (error) { setNotice("Não foi possível editar essa movimentação."); return; }
+    setEditingEntry(null);
+    setDataVersion((version) => version + 1);
+    setNotice("Movimentação corrigida com sucesso.");
+  };
+
+  const deleteEntry = async (entry) => {
+    if (!window.confirm(`Excluir “${entry.description}”? Essa ação não pode ser desfeita.`)) return;
+    const { error } = await supabase.from("transactions").delete().eq("id", entry.id);
+    if (error) { setNotice("Não foi possível excluir essa movimentação."); return; }
+    setDataVersion((version) => version + 1);
+    setNotice("Movimentação excluída.");
+  };
+
   const saveUserProfile = async () => {
     const displayName = profileName.trim();
     if (displayName.length < 2) {
@@ -721,6 +763,8 @@ export default function Dashboard() {
   const balance = liveData.transactions.reduce((sum, entry) =>
     sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
+    id: entry.id,
+    raw: entry,
     icon: entry.direction === "income" ? "💼" : "💳",
     name: entry.description,
     category: entry.category || (entry.direction === "income" ? "Receita" : "Outros"),
@@ -867,10 +911,11 @@ export default function Dashboard() {
           <section className="panel transactions">
             <div className="panel-head"><div><h3>Transações recentes</h3><p>Movimentações de todas as suas contas</p></div><button className="text-btn" onClick={() => setActive("Transações")}>Ver todas <ChevronRight size={15}/></button></div>
             {recentEntries.map((t) => (
-              <div className="transaction" key={t.name}>
+              <div className="transaction" key={t.id}>
                 <span className="transaction-icon" style={{background:t.color}}>{t.icon}</span>
                 <div className="transaction-name"><b>{t.name}</b><small>{t.category} · {t.date}</small></div>
                 <b className={t.value > 0 ? "value positive" : "value"}>{t.value > 0 ? "+ " : ""}{displayMoney(t.value)}</b>
+                <div className="transaction-actions"><button onClick={()=>openEntryEditor(t.raw)} aria-label={`Editar ${t.name}`}><Pencil size={14}/></button><button onClick={()=>deleteEntry(t.raw)} aria-label={`Excluir ${t.name}`}><Trash2 size={14}/></button></div>
               </div>
             ))}
             {!dataLoading && recentEntries.length === 0 && <div className="empty-state">Nenhuma movimentação real registrada ainda.</div>}
@@ -919,7 +964,7 @@ export default function Dashboard() {
             <div className="panel transactions transaction-list">
               {liveData.transactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
-                return <div className="transaction" key={entry.id}><span className="transaction-icon">{entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><span className="source-pill">{entry.source}</span><b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b></div>
+                return <div className="transaction" key={entry.id}><span className="transaction-icon">{entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><span className="source-pill">{entry.source}</span><b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions"><button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button><button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
               {!dataLoading && liveData.transactions.length === 0 && <div className="empty-state">Nenhuma transação sincronizada.</div>}
             </div>
@@ -1010,6 +1055,24 @@ export default function Dashboard() {
       </section>
 
       <button className="floating-chat" onClick={() => setChat(true)}><MessageCircle size={24}/><span>1</span></button>
+
+      {editingEntry && <div className="modal-overlay" onClick={()=>setEditingEntry(null)}>
+        <form className="connect-modal entry-editor" onSubmit={updateEntry} onClick={event=>event.stopPropagation()}>
+          <button type="button" className="modal-close" onClick={()=>setEditingEntry(null)} aria-label="Fechar edição"><X size={18}/></button>
+          <p className="eyebrow">CORRIGIR MOVIMENTAÇÃO</p><h2>Editar lançamento</h2>
+          <div className="entry-type-switch" role="group" aria-label="Tipo da movimentação">
+            <button type="button" className={editingEntry.direction === "income" ? "selected income-choice" : ""} onClick={()=>setEditingEntry({...editingEntry,direction:"income"})}><ArrowDownLeft size={18}/><span><b>Recebimento</b><small>Dinheiro que entrou</small></span></button>
+            <button type="button" className={editingEntry.direction === "expense" ? "selected expense-choice" : ""} onClick={()=>setEditingEntry({...editingEntry,direction:"expense"})}><ArrowUpRight size={18}/><span><b>Gasto</b><small>Dinheiro que saiu</small></span></button>
+          </div>
+          <div className="edit-entry-fields">
+            <label>Valor (R$)<input inputMode="decimal" value={editingEntry.amount} onChange={e=>setEditingEntry({...editingEntry,amount:e.target.value})}/></label>
+            <label>Descrição<input value={editingEntry.description} onChange={e=>setEditingEntry({...editingEntry,description:e.target.value})}/></label>
+            <label>Categoria<input value={editingEntry.category} onChange={e=>setEditingEntry({...editingEntry,category:e.target.value})}/></label>
+            <label>Data<input type="date" value={editingEntry.date} onChange={e=>setEditingEntry({...editingEntry,date:e.target.value})}/></label>
+          </div>
+          <button className="auth-submit" disabled={editEntrySaving}>{editEntrySaving ? "Salvando..." : "Salvar correção"}</button>
+        </form>
+      </div>}
 
       {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
         <div className="chat" onClick={(e) => e.stopPropagation()}>
