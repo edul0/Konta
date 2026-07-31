@@ -143,6 +143,9 @@ export default function Dashboard() {
   const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", date: new Date().toISOString().slice(0, 10) });
   const [editingEntry, setEditingEntry] = useState(null);
   const [editEntrySaving, setEditEntrySaving] = useState(false);
+  const [goalModal, setGoalModal] = useState(false);
+  const [goalSaving, setGoalSaving] = useState(false);
+  const [goalForm, setGoalForm] = useState({ title: "", target: "", current: "", date: "" });
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -522,6 +525,32 @@ export default function Dashboard() {
     if (error) { setNotice("Não foi possível excluir essa movimentação."); return; }
     setDataVersion((version) => version + 1);
     setNotice("Movimentação excluída.");
+  };
+
+  const createGoal = async (event) => {
+    event.preventDefault();
+    const targetAmount = parseBrazilianNumber(goalForm.target);
+    const currentAmount = parseBrazilianNumber(goalForm.current);
+    if (!goalForm.title.trim() || targetAmount <= 0 || currentAmount < 0 || currentAmount > targetAmount) {
+      setNotice("Informe o nome, uma meta maior que zero e um valor inicial válido.");
+      return;
+    }
+    setGoalSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const { error } = await supabase.from("financial_goals").insert({
+      user_id: userData.user?.id,
+      title: goalForm.title.trim(),
+      target_amount: targetAmount,
+      current_amount: currentAmount,
+      target_date: goalForm.date || null,
+      status: "active"
+    });
+    setGoalSaving(false);
+    if (error) { setNotice("Não foi possível criar a meta."); return; }
+    setGoalForm({ title: "", target: "", current: "", date: "" });
+    setGoalModal(false);
+    setDataVersion((version) => version + 1);
+    setNotice("Meta criada e salva com sucesso.");
   };
 
   const saveUserProfile = async () => {
@@ -922,7 +951,7 @@ export default function Dashboard() {
           </section>
 
           <section className="panel goals">
-            <div className="panel-head"><div><h3>Suas metas</h3><p>Continue no caminho certo</p></div><button className="round-plus"><Plus size={17}/></button></div>
+            <div className="panel-head"><div><h3>Suas metas</h3><p>Continue no caminho certo</p></div><button className="round-plus" onClick={()=>setGoalModal(true)} aria-label="Criar nova meta"><Plus size={17}/></button></div>
             {liveData.goals.slice(0,2).map((goal) => {
               const progress = Math.min(100, Math.round(Number(goal.current_amount) / Number(goal.target_amount) * 100));
               return <div className="goal" key={goal.id}><div className="goal-top"><span className="goal-icon">🎯</span><div><b>{goal.title}</b><small>{goal.target_date ? new Date(`${goal.target_date}T12:00:00`).toLocaleDateString("pt-BR") : "Sem prazo"}</small></div><strong>{progress}%</strong></div><div className="progress goal-progress dynamic-progress"><i style={{width:`${progress}%`}}/></div><div className="goal-values"><span>{displayMoney(Number(goal.current_amount))}</span><span>de {displayMoney(Number(goal.target_amount))}</span></div></div>;
@@ -1009,7 +1038,7 @@ export default function Dashboard() {
                 {liveData.obligations.length === 0 && <div className="empty-state">Nenhum compromisso recorrente cadastrado.</div>}
               </div>
               <div className="panel">
-                <div className="panel-head"><div><h3>Metas financeiras</h3><p>Progresso salvo em tempo real</p></div><Target size={20}/></div>
+                <div className="panel-head"><div><h3>Metas financeiras</h3><p>Progresso salvo em tempo real</p></div><button className="round-plus" onClick={()=>setGoalModal(true)} aria-label="Criar nova meta"><Plus size={17}/></button></div>
                 {liveData.goals.map(goal => {
                   const progress = Math.min(100, Math.round(Number(goal.current_amount) / Number(goal.target_amount) * 100));
                   return <div className="goal" key={goal.id}><div className="goal-top"><span className="goal-icon">🎯</span><div><b>{goal.title}</b><small>{goal.target_date ? new Date(`${goal.target_date}T12:00:00`).toLocaleDateString("pt-BR") : "Sem prazo"}</small></div><strong>{progress}%</strong></div><div className="progress dynamic-progress"><i style={{width:`${progress}%`}}/></div><div className="goal-values"><span>{displayMoney(Number(goal.current_amount))}</span><span>de {displayMoney(Number(goal.target_amount))}</span></div></div>
@@ -1071,6 +1100,22 @@ export default function Dashboard() {
             <label>Data<input type="date" value={editingEntry.date} onChange={e=>setEditingEntry({...editingEntry,date:e.target.value})}/></label>
           </div>
           <button className="auth-submit" disabled={editEntrySaving}>{editEntrySaving ? "Salvando..." : "Salvar correção"}</button>
+        </form>
+      </div>}
+
+      {goalModal && <div className="modal-overlay" onClick={()=>setGoalModal(false)}>
+        <form className="connect-modal goal-editor" onSubmit={createGoal} onClick={event=>event.stopPropagation()}>
+          <button type="button" className="modal-close" onClick={()=>setGoalModal(false)} aria-label="Fechar criação de meta"><X size={18}/></button>
+          <div className="modal-icon"><Target size={23}/></div>
+          <p className="eyebrow">NOVA META</p><h2>O que você quer conquistar?</h2>
+          <p className="modal-copy">Defina o valor e acompanhe o progresso automaticamente na página inicial.</p>
+          <div className="edit-entry-fields goal-fields">
+            <label className="goal-title-field">Nome da meta<input value={goalForm.title} onChange={e=>setGoalForm({...goalForm,title:e.target.value})} placeholder="Ex.: Viagem, reserva, quitar dívida"/></label>
+            <label>Valor desejado (R$)<input inputMode="decimal" value={goalForm.target} onChange={e=>setGoalForm({...goalForm,target:e.target.value})} placeholder="0,00"/></label>
+            <label>Já tenho (R$)<input inputMode="decimal" value={goalForm.current} onChange={e=>setGoalForm({...goalForm,current:e.target.value})} placeholder="0,00"/></label>
+            <label>Prazo opcional<input type="date" value={goalForm.date} onChange={e=>setGoalForm({...goalForm,date:e.target.value})}/></label>
+          </div>
+          <button className="auth-submit" disabled={goalSaving}>{goalSaving ? "Criando..." : "Criar minha meta"}</button>
         </form>
       </div>}
 
