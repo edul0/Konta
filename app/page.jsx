@@ -139,6 +139,8 @@ export default function Dashboard() {
   const [importing, setImporting] = useState(false);
   const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
   const [installmentSaving, setInstallmentSaving] = useState(false);
+  const [manualEntrySaving, setManualEntrySaving] = useState(false);
+  const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", date: new Date().toISOString().slice(0, 10) });
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -413,6 +415,42 @@ export default function Dashboard() {
     setNotice("Renda e benefícios atualizados com segurança.");
   };
 
+  const saveManualEntry = async (event) => {
+    event.preventDefault();
+    const amount = parseBrazilianNumber(manualEntry.amount);
+    if (amount <= 0 || !manualEntry.description.trim() || !manualEntry.date) {
+      setNotice("Preencha o valor, a descrição e a data do lançamento.");
+      return;
+    }
+    setManualEntrySaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    if (!userData.user) {
+      setManualEntrySaving(false);
+      setAuthError("Sua sessão expirou. Entre novamente.");
+      return;
+    }
+    const { error } = await supabase.from("transactions").insert({
+      user_id: userData.user.id,
+      direction: manualEntry.direction,
+      amount,
+      description: manualEntry.description.trim(),
+      category: manualEntry.category.trim() || (manualEntry.direction === "income" ? "Receita" : "Outros"),
+      occurred_at: new Date(`${manualEntry.date}T12:00:00`).toISOString(),
+      pending: false,
+      source: "manual",
+      metadata: { registered_via: "quick_entry" }
+    });
+    setManualEntrySaving(false);
+    if (error) {
+      setNotice("Não foi possível salvar o lançamento. Tente novamente.");
+      return;
+    }
+    const wasIncome = manualEntry.direction === "income";
+    setManualEntry({ direction: manualEntry.direction, amount: "", description: "", category: "", date: new Date().toISOString().slice(0, 10) });
+    setDataVersion((version) => version + 1);
+    setNotice(`${wasIncome ? "Recebimento" : "Gasto"} registrado com sucesso.`);
+  };
+
   const saveUserProfile = async () => {
     const displayName = profileName.trim();
     if (displayName.length < 2) {
@@ -684,6 +722,30 @@ export default function Dashboard() {
   });
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
+  const manualEntryPanel = (
+    <form className={`panel quick-entry ${manualEntry.direction}`} onSubmit={saveManualEntry}>
+      <div className="quick-entry-intro">
+        <p className="eyebrow">LANÇAMENTO RÁPIDO</p>
+        <h2>O dinheiro entrou ou saiu?</h2>
+        <p>Registre aqui. O saldo e os resumos são atualizados automaticamente.</p>
+      </div>
+      <div className="entry-type-switch" role="group" aria-label="Tipo do lançamento">
+        <button type="button" className={manualEntry.direction === "income" ? "selected" : ""} onClick={()=>setManualEntry({...manualEntry,direction:"income"})}>
+          <ArrowDownLeft size={20}/><span><b>Recebi dinheiro</b><small>Salário, PIX, venda...</small></span>
+        </button>
+        <button type="button" className={manualEntry.direction === "expense" ? "selected" : ""} onClick={()=>setManualEntry({...manualEntry,direction:"expense"})}>
+          <ArrowUpRight size={20}/><span><b>Gastei dinheiro</b><small>Compra, conta, pagamento...</small></span>
+        </button>
+      </div>
+      <div className="quick-entry-fields">
+        <label>Valor (R$)<input inputMode="decimal" value={manualEntry.amount} onChange={e=>setManualEntry({...manualEntry,amount:e.target.value})} placeholder="0,00"/></label>
+        <label>Descrição<input value={manualEntry.description} onChange={e=>setManualEntry({...manualEntry,description:e.target.value})} placeholder={manualEntry.direction === "income" ? "Ex.: Salário" : "Ex.: Mercado"}/></label>
+        <label>Categoria<input value={manualEntry.category} onChange={e=>setManualEntry({...manualEntry,category:e.target.value})} placeholder={manualEntry.direction === "income" ? "Ex.: Trabalho" : "Ex.: Alimentação"}/></label>
+        <label>Data<input type="date" value={manualEntry.date} onChange={e=>setManualEntry({...manualEntry,date:e.target.value})}/></label>
+        <button className="quick-entry-submit" disabled={manualEntrySaving}>{manualEntrySaving ? "Salvando..." : manualEntry.direction === "income" ? "Adicionar recebimento" : "Adicionar gasto"}</button>
+      </div>
+    </form>
+  );
 
   return (
     <main className="app-shell">
@@ -727,6 +789,7 @@ export default function Dashboard() {
         {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
         <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · acesso individual</span><b>Seus dados sob controle</b></div>
+        {manualEntryPanel}
         <div className="balance-card">
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
@@ -810,6 +873,7 @@ export default function Dashboard() {
           </>}
           {active === "Transações" && <>
             <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Entradas e saídas consolidadas de todas as contas.</p></div><span className="result-count">{liveData.transactions.length} registros</span></div>
+            {manualEntryPanel}
             <form className="panel import-panel" onSubmit={importBankStatement}>
               <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
               <div className="import-fields">
