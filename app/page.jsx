@@ -146,6 +146,9 @@ export default function Dashboard() {
   const [goalModal, setGoalModal] = useState(false);
   const [goalSaving, setGoalSaving] = useState(false);
   const [goalForm, setGoalForm] = useState({ title: "", target: "", current: "", date: "" });
+  const [recurringSaving, setRecurringSaving] = useState(false);
+  const [recurringForm, setRecurringForm] = useState({ title: "", category: "Assinatura", amount: "", dueDay: "" });
+  const [simulation, setSimulation] = useState({ amount: "", installments: 1 });
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -164,6 +167,27 @@ export default function Dashboard() {
       return;
     }
     const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
+    if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
+      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/);
+      const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
+      const total = parseBrazilianNumber(amountMatch?.[1]);
+      const count = Math.max(1, Number(installmentMatch?.[1] || 1));
+      const monthlyIncome = Number(incomeProfile?.net_salary || 0);
+      const recurringTotal = liveData.obligations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const today = new Date();
+      const pendingInstallments = liveData.installments.filter((item) => {
+        const due = new Date(`${item.due_date}T12:00:00`);
+        return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
+      }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
+      else if (monthlyIncome <= 0) setMessages((m) => [...m, { from: "ai", text: "Configure primeiro sua renda líquida para eu calcular quanto sobraria por mês." }]);
+      else {
+        const installmentValue = total / count;
+        const remaining = monthlyIncome - recurringTotal - pendingInstallments - installmentValue;
+        setMessages((m) => [...m, { from: "ai", text: `Em ${count}x, cada parcela seria de ${money(installmentValue)}. Considerando renda de ${money(monthlyIncome)}, gastos fixos de ${money(recurringTotal)} e parcelas atuais de ${money(pendingInstallments)}, sobrariam aproximadamente ${money(remaining)} no mês. ${remaining < 0 ? "Esse cenário ultrapassa sua renda mensal." : "Ainda não descontei gastos variáveis futuros."}` }]);
+      }
+      return;
+    }
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
         const { data: userData } = await supabase.auth.getUser();
@@ -553,6 +577,40 @@ export default function Dashboard() {
     setNotice("Meta criada e salva com sucesso.");
   };
 
+  const createRecurringExpense = async (event) => {
+    event.preventDefault();
+    const amount = parseBrazilianNumber(recurringForm.amount);
+    const dueDay = Number(recurringForm.dueDay);
+    if (!recurringForm.title.trim() || amount <= 0 || dueDay < 1 || dueDay > 31) {
+      setNotice("Preencha o nome, o valor e um dia de vencimento entre 1 e 31.");
+      return;
+    }
+    setRecurringSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const today = new Date();
+    const lastDay = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+    let nextDue = new Date(today.getFullYear(), today.getMonth(), Math.min(dueDay, lastDay), 12);
+    if (nextDue < today) {
+      const nextLastDay = new Date(today.getFullYear(), today.getMonth() + 2, 0).getDate();
+      nextDue = new Date(today.getFullYear(), today.getMonth() + 1, Math.min(dueDay, nextLastDay), 12);
+    }
+    const { error } = await supabase.from("recurring_obligations").insert({
+      user_id: userData.user?.id,
+      title: recurringForm.title.trim(),
+      category: recurringForm.category.trim() || "Assinatura",
+      amount,
+      frequency: "monthly",
+      next_due_date: nextDue.toISOString().slice(0, 10),
+      source: "manual",
+      status: "active"
+    });
+    setRecurringSaving(false);
+    if (error) { setNotice("Não foi possível salvar esse gasto mensal."); return; }
+    setRecurringForm({ title: "", category: "Assinatura", amount: "", dueDay: "" });
+    setDataVersion((version) => version + 1);
+    setNotice("Gasto mensal salvo e incluído nas simulações.");
+  };
+
   const saveUserProfile = async () => {
     const displayName = profileName.trim();
     if (displayName.length < 2) {
@@ -815,6 +873,18 @@ export default function Dashboard() {
     + Number(incomeProfile?.other_benefits_monthly || 0);
   const savedThisMonth = income - expenses;
   const savingsRate = income > 0 ? Math.max(0, Math.round(savedThisMonth / income * 100)) : 0;
+  const monthlyRecurringTotal = liveData.obligations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const monthlyPendingInstallments = liveData.installments.filter((item) => {
+    const due = new Date(`${item.due_date}T12:00:00`);
+    return item.status !== "paid" && due.getMonth() === now.getMonth() && due.getFullYear() === now.getFullYear();
+  }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const simulatedTotal = parseBrazilianNumber(simulation.amount);
+  const simulatedCount = Math.max(1, Number(simulation.installments || 1));
+  const simulatedMonthly = simulatedTotal / simulatedCount;
+  const simulationIncome = Number(incomeProfile?.net_salary || 0);
+  const simulatedRemaining = simulationIncome > 0
+    ? simulationIncome - monthlyRecurringTotal - monthlyPendingInstallments - simulatedMonthly
+    : 0;
   const chartData = Array.from({ length: 6 }, (_, offset) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
     const entries = liveData.transactions.filter((entry) => {
@@ -1000,6 +1070,31 @@ export default function Dashboard() {
           </>}
           {active === "Planejamento" && <>
             <div className="section-toolbar"><div><h2>Parcelas e compromissos</h2><p>Acompanhe o que foi pago, o que está pendente e o que já venceu.</p></div></div>
+            <div className="planning-tools">
+              <form className="panel recurring-form" onSubmit={createRecurringExpense}>
+                <div className="panel-head"><div><h3>Assinaturas e gastos mensais</h3><p>Netflix, internet, academia, aluguel e outras cobranças fixas.</p></div><CalendarRange size={20}/></div>
+                <div className="recurring-fields">
+                  <label>Nome<input value={recurringForm.title} onChange={e=>setRecurringForm({...recurringForm,title:e.target.value})} placeholder="Ex.: Netflix"/></label>
+                  <label>Categoria<input value={recurringForm.category} onChange={e=>setRecurringForm({...recurringForm,category:e.target.value})}/></label>
+                  <label>Valor mensal<input inputMode="decimal" value={recurringForm.amount} onChange={e=>setRecurringForm({...recurringForm,amount:e.target.value})} placeholder="0,00"/></label>
+                  <label>Dia do vencimento<input type="number" min="1" max="31" value={recurringForm.dueDay} onChange={e=>setRecurringForm({...recurringForm,dueDay:e.target.value})} placeholder="10"/></label>
+                </div>
+                <button className="auth-submit" disabled={recurringSaving}>{recurringSaving ? "Salvando..." : "Adicionar gasto mensal"}</button>
+              </form>
+              <section className="panel scenario-simulator">
+                <div className="panel-head"><div><h3>E se eu gastar?</h3><p>Veja o impacto antes de comprar.</p></div><Sparkles size={20}/></div>
+                <div className="simulator-fields">
+                  <label>Valor da compra<input inputMode="decimal" value={simulation.amount} onChange={e=>setSimulation({...simulation,amount:e.target.value})} placeholder="0,00"/></label>
+                  <label>Parcelas<input type="number" min="1" max="240" value={simulation.installments} onChange={e=>setSimulation({...simulation,installments:e.target.value})}/></label>
+                </div>
+                <div className="simulation-result">
+                  <span>Parcela estimada<b>{money(simulatedMonthly || 0)}</b></span>
+                  <span>Gastos mensais atuais<b>{money(monthlyRecurringTotal + monthlyPendingInstallments)}</b></span>
+                  <span className={simulatedRemaining < 0 ? "negative" : "remaining"}>Sobraria no mês<b>{money(simulatedRemaining)}</b></span>
+                </div>
+                <small>Base: renda líquida, assinaturas e parcelas pendentes deste mês. Gastos variáveis futuros não estão incluídos.</small>
+              </section>
+            </div>
             <form className="panel installment-form" onSubmit={createInstallmentPlan}>
               <div className="panel-head"><div><h3>Novo parcelamento</h3><p>O valor total é dividido em centavos exatos, sem diferença no fechamento.</p></div><Plus size={20}/></div>
               <div className="installment-fields">
