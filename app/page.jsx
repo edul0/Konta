@@ -12,12 +12,8 @@ import {
 import { Area, AreaChart, CartesianGrid, ResponsiveContainer, Tooltip, XAxis } from "recharts";
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
-const getAuthCallbackUrl = (recovery = false) => {
-  const base = Capacitor.isNativePlatform()
-    ? AUTH_CALLBACK_URL
-    : `${window.location.origin}/auth/callback`;
-  return recovery ? `${base}?type=recovery` : base;
-};
+const getNativeAuthCallbackUrl = (recovery = false) =>
+  recovery ? `${AUTH_CALLBACK_URL}?type=recovery` : AUTH_CALLBACK_URL;
 
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
@@ -203,12 +199,23 @@ export default function Dashboard() {
     if (!supabase) return;
     const handleAuthCallback = async (url) => {
       if (!url) return;
+      let parsedUrl;
+      try {
+        parsedUrl = new URL(url);
+      } catch {
+        setAuthError("O link de autenticação recebido é inválido.");
+        return;
+      }
+      const fragmentParams = new URLSearchParams(parsedUrl.hash.replace(/^#/, ""));
+      const queryParams = new URLSearchParams(parsedUrl.search);
+      const params = new URLSearchParams(queryParams);
+      fragmentParams.forEach((value, key) => params.set(key, value));
+      const hasAuthPayload = ["access_token", "refresh_token", "code", "error_description"]
+        .some((key) => params.has(key));
       const isNativeCallback = url.startsWith(AUTH_CALLBACK_URL);
-      const isWebCallback = !Capacitor.isNativePlatform() && new URL(url).pathname === "/auth/callback";
+      const isWebCallback = !Capacitor.isNativePlatform()
+        && (parsedUrl.pathname === "/auth/callback" || (parsedUrl.pathname === "/" && hasAuthPayload));
       if (!isNativeCallback && !isWebCallback) return;
-      const fragment = url.includes("#") ? url.split("#")[1] : "";
-      const query = url.includes("?") ? url.split("?")[1].split("#")[0] : "";
-      const params = new URLSearchParams(fragment || query);
       const errorDescription = params.get("error_description");
       if (errorDescription) {
         setAuthError(decodeURIComponent(errorDescription.replace(/\+/g, " ")));
@@ -339,9 +346,10 @@ export default function Dashboard() {
     }
     setAuthLoading(true);
     if (authMode === "recovery") {
-      const { error } = await supabase.auth.resetPasswordForEmail(email, {
-        redirectTo: getAuthCallbackUrl(true)
-      });
+      const recoveryOptions = Capacitor.isNativePlatform()
+        ? { redirectTo: getNativeAuthCallbackUrl(true) }
+        : undefined;
+      const { error } = await supabase.auth.resetPasswordForEmail(email, recoveryOptions);
       setAuthLoading(false);
       if (error) setAuthError(error.message);
       else setAuthMessage("Enviamos um link seguro. Abra-o neste dispositivo para criar uma nova senha.");
@@ -352,7 +360,9 @@ export default function Dashboard() {
       : await supabase.auth.signUp({
           email,
           password,
-          options: { emailRedirectTo: getAuthCallbackUrl() }
+          options: Capacitor.isNativePlatform()
+            ? { emailRedirectTo: getNativeAuthCallbackUrl() }
+            : undefined
         });
     setAuthLoading(false);
     if (result.error) {
