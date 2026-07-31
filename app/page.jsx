@@ -289,6 +289,37 @@ export default function Dashboard() {
         supabase.from("installments").select("*").order("due_date"),
         supabase.from("profiles").select("*").maybeSingle()
       ]);
+      const incomeData = income.data;
+      const today = new Date();
+      const monthKey = `${today.getFullYear()}-${String(today.getMonth() + 1).padStart(2, "0")}`;
+      const salaryReference = `salary:${monthKey}`;
+      const lastDayOfMonth = new Date(today.getFullYear(), today.getMonth() + 1, 0).getDate();
+      const effectivePayday = Math.min(Number(incomeData?.payday || 0), lastDayOfMonth);
+      const salaryAlreadyRegistered = (entries.data || []).some((entry) => entry.external_ref === salaryReference);
+      if (incomeData && Number(incomeData.net_salary) > 0 && effectivePayday > 0
+        && today.getDate() >= effectivePayday && !salaryAlreadyRegistered) {
+        const salaryDate = new Date(today.getFullYear(), today.getMonth(), effectivePayday, 12);
+        const { data: userData } = await supabase.auth.getUser();
+        const salaryInsert = await supabase.from("transactions").insert({
+          user_id: userData.user?.id,
+          direction: "income",
+          amount: Number(incomeData.net_salary),
+          description: "Salário mensal",
+          category: "Salário",
+          occurred_at: salaryDate.toISOString(),
+          pending: false,
+          source: "manual",
+          external_ref: salaryReference,
+          metadata: { registered_via: "automatic_salary", income_profile_id: incomeData.id }
+        });
+        if (!salaryInsert.error) {
+          entries.data = [{
+            user_id: userData.user?.id, direction: "income", amount: Number(incomeData.net_salary),
+            description: "Salário mensal", category: "Salário", occurred_at: salaryDate.toISOString(),
+            pending: false, source: "manual", external_ref: salaryReference
+          }, ...(entries.data || [])];
+        }
+      }
       if (mounted) {
         setLiveData({
           accounts: accounts.data || [],
@@ -687,7 +718,8 @@ export default function Dashboard() {
   });
   const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
-  const balance = liveData.accounts.reduce((sum, account) => sum + Number(account.current_balance || 0), 0);
+  const balance = liveData.transactions.reduce((sum, entry) =>
+    sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
     icon: entry.direction === "income" ? "💼" : "💳",
     name: entry.description,
@@ -794,7 +826,7 @@ export default function Dashboard() {
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
             <h2>{displayMoney(balance)}</h2>
-            <span className="muted">Calculado pelas contas cadastradas</span>
+            <span className="muted">Recebimentos menos gastos registrados</span>
           </div>
           <div className="balance-breakdown">
             <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(balance)}</b></div>
