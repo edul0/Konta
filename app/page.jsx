@@ -235,7 +235,7 @@ export default function Dashboard() {
   const [deleteAccountSaving, setDeleteAccountSaving] = useState(false);
   const [theme, setTheme] = useState(() => {
     if (typeof window === "undefined") return "light";
-    return localStorage.getItem("konta-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+    return localStorage.getItem("konta-theme-preference") === "dark" ? "dark" : "light";
   });
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
@@ -253,7 +253,7 @@ export default function Dashboard() {
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
     document.documentElement.style.colorScheme = theme;
-    localStorage.setItem("konta-theme", theme);
+    localStorage.setItem("konta-theme-preference", theme);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d1713" : "#f6f8f6");
   }, [theme]);
 
