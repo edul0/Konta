@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
+import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -254,23 +255,28 @@ export default function Dashboard() {
     }
     const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
-      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/);
+      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
       const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
       const total = parseBrazilianNumber(amountMatch?.[1]);
       const count = Math.max(1, Number(installmentMatch?.[1] || 1));
       const monthlyIncome = Number(incomeProfile?.net_salary || 0);
-      const recurringTotal = liveData.obligations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
       const today = new Date();
+      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
+      const recurringTotal = liveData.obligations.filter((item) =>
+        item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
+      ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
       const pendingInstallments = liveData.installments.filter((item) => {
         const due = new Date(`${item.due_date}T12:00:00`);
         return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
       }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const currentBalance = calculateBalances(liveData).total;
       if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
-      else if (monthlyIncome <= 0) setMessages((m) => [...m, { from: "ai", text: "Configure primeiro sua renda líquida para eu calcular quanto sobraria por mês." }]);
       else {
-        const installmentValue = total / count;
-        const remaining = monthlyIncome - recurringTotal - pendingInstallments - installmentValue;
-        setMessages((m) => [...m, { from: "ai", text: `Em ${count}x, cada parcela seria de ${money(installmentValue)}. Considerando renda de ${money(monthlyIncome)}, gastos fixos de ${money(recurringTotal)} e parcelas atuais de ${money(pendingInstallments)}, sobrariam aproximadamente ${money(remaining)} no mês. ${remaining < 0 ? "Esse cenário ultrapassa sua renda mensal." : "Ainda não descontei gastos variáveis futuros."}` }]);
+        const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
+        const installmentValue = scenario.installmentAmount;
+        const remaining = scenario.projectedBalance;
+        const monthlyCapacity = monthlyIncome > 0 ? monthlyIncome - recurringTotal - pendingInstallments - installmentValue : null;
+        setMessages((m) => [...m, { from: "ai", text: `Seu saldo atual cadastrado é ${money(currentBalance)}. ${count > 1 ? `Em ${count}x, cada parcela seria de ${money(installmentValue)}.` : `A compra sairia por ${money(total)}.`} Reservando também ${money(recurringTotal + pendingInstallments)} para compromissos pendentes deste mês, sobrariam aproximadamente ${money(remaining)}. ${monthlyCapacity === null ? "Cadastre sua renda líquida para eu comparar também com sua capacidade mensal." : `Pela sua renda mensal, a folga estimada seria ${money(monthlyCapacity)}.`} ${remaining < 0 ? "Esse cenário deixaria o saldo projetado negativo." : "Gastos variáveis futuros ainda não estão incluídos."}` }]);
       }
       return;
     }
@@ -1085,17 +1091,7 @@ export default function Dashboard() {
   });
   const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
-  const calculatedAccountBalance = (account) => {
-    const baseline = account.balance_updated_at ? new Date(account.balance_updated_at).getTime() : null;
-    const movement = liveData.transactions.filter((entry) =>
-      entry.account_id === account.id && (!baseline || new Date(entry.occurred_at).getTime() > baseline)
-    ).reduce((sum, entry) => sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
-    return Number(account.current_balance || 0) + movement;
-  };
-  const accountsBalance = liveData.accounts.reduce((sum, account) => sum + calculatedAccountBalance(account), 0);
-  const unassignedBalance = liveData.transactions.filter((entry) => !entry.account_id).reduce((sum, entry) =>
-    sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
-  const balance = accountsBalance + unassignedBalance;
+  const { accountsBalance, unassignedBalance, total: balance } = calculateBalances(liveData);
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
     id: entry.id,
     raw: entry,
@@ -1121,17 +1117,22 @@ export default function Dashboard() {
   const savedThisMonth = income - expenses;
   const savingsRate = income > 0 ? Math.max(0, Math.round(savedThisMonth / income * 100)) : 0;
   const monthlyRecurringTotal = liveData.obligations.reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const monthEnd = new Date(now.getFullYear(), now.getMonth() + 1, 0, 23, 59, 59);
+  const pendingRecurringThisMonth = liveData.obligations.filter((item) =>
+    item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
+  ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
   const monthlyPendingInstallments = liveData.installments.filter((item) => {
     const due = new Date(`${item.due_date}T12:00:00`);
     return item.status !== "paid" && due.getMonth() === now.getMonth() && due.getFullYear() === now.getFullYear();
   }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
   const simulatedTotal = parseBrazilianNumber(simulation.amount);
   const simulatedCount = Math.max(1, Number(simulation.installments || 1));
-  const simulatedMonthly = simulatedTotal / simulatedCount;
-  const simulationIncome = Number(incomeProfile?.net_salary || 0);
-  const simulatedRemaining = simulationIncome > 0
-    ? simulationIncome - monthlyRecurringTotal - monthlyPendingInstallments - simulatedMonthly
-    : 0;
+  const pendingCommitmentsThisMonth = pendingRecurringThisMonth + monthlyPendingInstallments;
+  const simulatedScenario = simulatePurchase({ currentBalance: balance, purchaseAmount: simulatedTotal, installments: simulatedCount, pendingCommitments: pendingCommitmentsThisMonth });
+  const simulatedMonthly = simulatedScenario.installmentAmount;
+  const simulatedImmediateImpact = simulatedScenario.immediateImpact;
+  const simulatedBalanceAfterPurchase = simulatedScenario.balanceAfterPurchase;
+  const simulatedRemaining = simulatedScenario.projectedBalance;
   const monthlyChartData = Array.from({ length: 6 }, (_, offset) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
     const entries = liveData.transactions.filter((entry) => {
@@ -1468,17 +1469,18 @@ export default function Dashboard() {
                 <button className="auth-submit" disabled={recurringSaving}>{recurringSaving ? "Salvando..." : "Adicionar gasto mensal"}</button>
               </form>
               <section className="panel scenario-simulator">
-                <div className="panel-head"><div><h3>E se eu gastar?</h3><p>Veja o impacto antes de comprar.</p></div><Sparkles size={20}/></div>
+                <div className="panel-head"><div><h3>E se eu gastar?</h3><p>Simule usando seu saldo disponível agora.</p></div><Sparkles size={20}/></div>
                 <div className="simulator-fields">
                   <label>Valor da compra<input inputMode="decimal" value={simulation.amount} onChange={e=>setSimulation({...simulation,amount:e.target.value})} placeholder="0,00"/></label>
                   <label>Parcelas<input type="number" min="1" max="240" value={simulation.installments} onChange={e=>setSimulation({...simulation,installments:e.target.value})}/></label>
                 </div>
                 <div className="simulation-result">
-                  <span>Parcela estimada<b>{money(simulatedMonthly || 0)}</b></span>
-                  <span>Gastos mensais atuais<b>{money(monthlyRecurringTotal + monthlyPendingInstallments)}</b></span>
-                  <span className={simulatedRemaining < 0 ? "negative" : "remaining"}>Sobraria no mês<b>{money(simulatedRemaining)}</b></span>
+                  <span>Saldo atual<b>{money(balance)}</b></span>
+                  <span>{simulatedCount > 1 ? "Primeira parcela" : "Impacto da compra"}<b>{money(simulatedImmediateImpact)}</b></span>
+                  <span>Compromissos pendentes<b>{money(pendingCommitmentsThisMonth)}</b></span>
+                  <span className={simulatedRemaining < 0 ? "negative" : "remaining"}>Saldo projetado<b>{money(simulatedRemaining)}</b></span>
                 </div>
-                <small>Base: renda líquida, assinaturas e parcelas pendentes deste mês. Gastos variáveis futuros não estão incluídos.</small>
+                <small>Após a compra: {money(simulatedBalanceAfterPurchase)}. {simulatedCount > 1 ? `Ainda ficarão ${simulatedCount - 1} parcelas de ${money(simulatedMonthly)} nos meses seguintes. ` : ""}A projeção reserva cobranças e parcelas pendentes até o fim deste mês; gastos variáveis futuros não estão incluídos.</small>
               </section>
             </div>
             <form className="panel installment-form" onSubmit={createInstallmentPlan}>
