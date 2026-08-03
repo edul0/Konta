@@ -1,6 +1,7 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 
+const MODEL = "gemini-3.5-flash";
 const cors = {
   "Access-Control-Allow-Origin": "*",
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
@@ -10,6 +11,9 @@ const json = (body: unknown, status = 200) =>
     status,
     headers: { ...cors, "content-type": "application/json", "cache-control": "no-store" }
   });
+const number = (value: unknown) => Number(value || 0);
+const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
+const monthKey = (value: string) => String(value).slice(0, 7);
 
 Deno.serve(async (request: Request) => {
   if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
@@ -28,14 +32,28 @@ Deno.serve(async (request: Request) => {
   if (userError || !user) return json({ error: "Sessão inválida" }, 401);
 
   const body = await request.json().catch(() => ({}));
-  let question = String(body.question || "").trim().slice(0, 500);
+  const question = String(body.question || "").trim().slice(0, 700);
   if (!question) return json({ error: "Pergunta obrigatória" }, 400);
+  const history = (Array.isArray(body.history) ? body.history : [])
+    .slice(-10)
+    .map((item: { role?: unknown; text?: unknown }) => ({
+      role: item?.role === "model" ? "model" : "user",
+      parts: [{ text: String(item?.text || "").trim().slice(0, 500) }]
+    }))
+    .filter((item: { parts: Array<{ text: string }> }) => item.parts[0].text);
 
-  const since = new Date();
+  const now = new Date();
+  const today = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(now);
+  const currentMonth = today.slice(0, 7);
+  const previousDate = new Date(`${currentMonth}-15T12:00:00-03:00`);
+  previousDate.setMonth(previousDate.getMonth() - 1);
+  const previousMonth = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(previousDate).slice(0, 7);
+  const since = new Date(now);
   since.setMonth(since.getMonth() - 12);
-  const [transactionResult, incomeResult, installmentResult] = await Promise.all([
+
+  const [transactionResult, incomeResult, installmentResult, obligationResult, goalResult, budgetResult, accountResult] = await Promise.all([
     supabase.from("transactions")
-      .select("direction,amount,category,occurred_at,pending")
+      .select("direction,amount,description,category,occurred_at,pending")
       .gte("occurred_at", since.toISOString())
       .order("occurred_at", { ascending: false })
       .limit(2000),
@@ -45,100 +63,221 @@ Deno.serve(async (request: Request) => {
     supabase.from("installments")
       .select("amount,due_date,status,installment_number,installment_plans(title,total_installments)")
       .order("due_date")
-      .limit(500)
+      .limit(500),
+    supabase.from("recurring_obligations")
+      .select("title,category,amount,frequency,next_due_date,remaining_installments,status")
+      .eq("status", "active")
+      .order("next_due_date")
+      .limit(200),
+    supabase.from("financial_goals")
+      .select("title,target_amount,current_amount,target_date,status")
+      .in("status", ["active", "paused"])
+      .order("created_at", { ascending: false })
+      .limit(50),
+    supabase.from("monthly_budgets")
+      .select("month,category,limit_amount")
+      .gte("month", `${previousMonth}-01`)
+      .order("month", { ascending: false })
+      .limit(200),
+    supabase.from("financial_accounts")
+      .select("account_type,current_balance,balance_updated_at")
+      .limit(50)
   ]);
-  if (transactionResult.error || incomeResult.error || installmentResult.error) {
-    return json({ error: "Não foi possível consultar os dados autorizados" }, 500);
+  const results = [transactionResult, incomeResult, installmentResult, obligationResult, goalResult, budgetResult, accountResult];
+  if (results.some((result) => result.error)) {
+    console.error("financial-ai data query failed", results.map((result) => result.error?.code || null));
+    return json({ error: "Não foi possível consultar seus dados agora" }, 500);
   }
 
-  const installments = (installmentResult.data || []).map((item) => ({
-    title: item.installment_plans?.title || "Parcelamento",
-    number: item.installment_number,
-    total: item.installment_plans?.total_installments,
-    amount: Number(item.amount),
-    dueDate: item.due_date,
-    status: item.status
-  }));
-  question += `\nResumo de parcelas cadastradas: ${JSON.stringify(installments)}`;
-
-  const monthlyTransactions: Record<string, { income: number; expense: number; categories: Record<string, number> }> = {};
+  const monthly: Record<string, { income: number; expense: number; pendingExpense: number; balance: number; categories: Record<string, number> }> = {};
   for (const entry of transactionResult.data || []) {
-    const month = String(entry.occurred_at).slice(0, 7);
-    monthlyTransactions[month] ||= { income: 0, expense: 0, categories: {} };
-    const amount = Number(entry.amount);
-    if (entry.direction === "income") monthlyTransactions[month].income += amount;
+    const month = monthKey(entry.occurred_at);
+    monthly[month] ||= { income: 0, expense: 0, pendingExpense: 0, balance: 0, categories: {} };
+    const amount = number(entry.amount);
+    if (entry.direction === "income") monthly[month].income += amount;
     else {
-      monthlyTransactions[month].expense += amount;
-      const category = String(entry.category || "Outros").slice(0, 40);
-      monthlyTransactions[month].categories[category] =
-        (monthlyTransactions[month].categories[category] || 0) + amount;
+      monthly[month].expense += amount;
+      if (entry.pending) monthly[month].pendingExpense += amount;
+      const category = String(entry.category || "Outros").slice(0, 60);
+      monthly[month].categories[category] = (monthly[month].categories[category] || 0) + amount;
     }
   }
+  for (const value of Object.values(monthly)) {
+    value.income = round(value.income);
+    value.expense = round(value.expense);
+    value.pendingExpense = round(value.pendingExpense);
+    value.balance = round(value.income - value.expense);
+    for (const category of Object.keys(value.categories)) value.categories[category] = round(value.categories[category]);
+  }
+
+  const recentTransactions = (transactionResult.data || []).slice(0, 25).map((entry) => ({
+    date: String(entry.occurred_at).slice(0, 10),
+    direction: entry.direction,
+    amount: number(entry.amount),
+    category: entry.category || "Outros",
+    description: String(entry.description || "Sem descrição").slice(0, 100),
+    pending: Boolean(entry.pending)
+  }));
+  const installments = (installmentResult.data || []).map((item) => {
+    const plan = Array.isArray(item.installment_plans) ? item.installment_plans[0] : item.installment_plans;
+    return {
+      title: plan?.title || "Parcelamento",
+      number: item.installment_number,
+      total: plan?.total_installments,
+      amount: number(item.amount),
+      dueDate: item.due_date,
+      status: item.status
+    };
+  });
+  const pendingInstallments = installments.filter((item) => item.status === "pending" || item.status === "overdue");
+  const installmentsDueThisMonth = round(pendingInstallments
+    .filter((item) => monthKey(item.dueDate) === currentMonth)
+    .reduce((sum, item) => sum + item.amount, 0));
+
+  const obligations = (obligationResult.data || []).map((item) => ({
+    title: String(item.title).slice(0, 100),
+    category: item.category || "Outros",
+    amount: number(item.amount),
+    frequency: item.frequency,
+    nextDueDate: item.next_due_date,
+    remainingInstallments: item.remaining_installments
+  }));
+  const monthlyRecurring = round(obligations.reduce((sum, item) => {
+    if (item.frequency === "weekly") return sum + item.amount * 4.33;
+    if (item.frequency === "yearly") return sum + item.amount / 12;
+    return sum + item.amount;
+  }, 0));
+
+  const goals = (goalResult.data || []).map((item) => ({
+    title: String(item.title).slice(0, 100),
+    targetAmount: number(item.target_amount),
+    currentAmount: number(item.current_amount),
+    progressPercent: number(item.target_amount) > 0 ? round(number(item.current_amount) / number(item.target_amount) * 100) : 0,
+    targetDate: item.target_date,
+    status: item.status
+  }));
+  const budgets = (budgetResult.data || []).map((item) => {
+    const month = monthKey(item.month);
+    const category = String(item.category).slice(0, 60);
+    const spent = monthly[month]?.categories[category] || 0;
+    const limit = number(item.limit_amount);
+    return { month, category, limit, spent, remaining: round(limit - spent), usedPercent: limit > 0 ? round(spent / limit * 100) : 0 };
+  });
+  const accounts = accountResult.data || [];
+  const accountSummary = {
+    count: accounts.length,
+    registeredBalance: round(accounts.reduce((sum, account) => sum + number(account.current_balance), 0)),
+    balanceLastUpdatedAt: accounts.map((account) => account.balance_updated_at).filter(Boolean).sort().at(-1) || null
+  };
 
   let incomeAndBenefits = null;
   if (incomeResult.data) {
     const profile = incomeResult.data;
-    const salaryBase = Number(profile.gross_salary);
-    const onsiteDays = Number(profile.onsite_days_per_month);
-    const transportRequired = onsiteDays * (
-      Number(profile.outbound_fare) + Number(profile.return_fare)
-    );
+    const salaryBase = number(profile.gross_salary);
+    const onsiteDays = number(profile.onsite_days_per_month);
+    const transportRequired = onsiteDays * (number(profile.outbound_fare) + number(profile.return_fare));
     const employeeTransportShare = Math.min(transportRequired, salaryBase * 0.06);
-    const employerTransportShare = Math.max(0, transportRequired - employeeTransportShare);
-    const mealBenefit = onsiteDays * Number(profile.meal_benefit_daily);
     incomeAndBenefits = {
       employmentType: profile.employment_type,
       grossSalary: salaryBase,
-      netSalary: Number(profile.net_salary),
-      payday: Number(profile.payday),
-      workdaysPerMonth: Number(profile.workdays_per_month),
+      netSalary: number(profile.net_salary),
+      payday: number(profile.payday),
+      workdaysPerMonth: number(profile.workdays_per_month),
       onsiteDaysPerMonth: onsiteDays,
-      transportRequired,
-      employeeTransportShare,
-      employerTransportShare,
-      mealBenefit,
-      foodBenefit: Number(profile.food_benefit_monthly),
-      otherBenefits: Number(profile.other_benefits_monthly)
+      transportRequired: round(transportRequired),
+      employeeTransportShare: round(employeeTransportShare),
+      employerTransportShare: round(Math.max(0, transportRequired - employeeTransportShare)),
+      mealBenefit: round(onsiteDays * number(profile.meal_benefit_daily)),
+      foodBenefit: number(profile.food_benefit_monthly),
+      otherBenefits: number(profile.other_benefits_monthly)
     };
   }
 
-  const system = `Você é a Nexo IA, assistente financeira brasileira cuidadosa e objetiva. Responda somente com base nos resumos agregados fornecidos. Nunca invente valores. Diferencie dados cadastrados, cálculos estimados e sugestões. Para vale-transporte, explique que o custo necessário depende das tarifas e dias presenciais e que a participação do trabalhador é limitada ao menor valor entre o custo e 6% do salário-base; convenções coletivas podem ser mais favoráveis. Não dê aconselhamento jurídico ou tributário. Se faltarem dados, diga claramente. Valores estão em BRL. Não solicite senha bancária, CPF, cartão ou credenciais. Responda em português natural, com no máximo 180 palavras e uma ação prática opcional.`;
+  const current = monthly[currentMonth] || { income: 0, expense: 0, pendingExpense: 0, balance: 0, categories: {} };
+  const netIncome = number(incomeAndBenefits?.netSalary);
+  const snapshot = {
+    referenceDate: today,
+    currentMonth,
+    currentMonthSummary: current,
+    previousMonthSummary: monthly[previousMonth] || null,
+    last12Months: monthly,
+    incomeAndBenefits,
+    registeredAccounts: accountSummary,
+    recurringCommitments: { estimatedMonthlyTotal: monthlyRecurring, items: obligations },
+    pendingInstallments: { dueThisMonth: installmentsDueThisMonth, items: pendingInstallments.slice(0, 80) },
+    budgets,
+    goals,
+    recentTransactions,
+    planning: {
+      configuredNetIncome: netIncome,
+      estimatedFreeAfterRecurringAndThisMonthInstallments: netIncome > 0
+        ? round(netIncome - monthlyRecurring - installmentsDueThisMonth)
+        : null
+    }
+  };
+
+  const system = `Você é a Nexo IA, assistente financeira pessoal brasileira. Sua função é interpretar com inteligência os dados reais do usuário e responder como uma analista cuidadosa, direta e útil.
+
+REGRAS DE RACIOCÍNIO E RESPOSTA:
+- Responda primeiro à pergunta exata. Depois mostre, em poucas linhas, os números que sustentam a conclusão.
+- Use exclusivamente o snapshot fornecido. Nunca invente transações, saldos, tendências, datas ou valores.
+- Os totais já foram calculados pelo servidor: preserve-os. Faça apenas contas simples necessárias à pergunta e explique a premissa.
+- Entenda referências da conversa como “isso”, “aquele gasto” e “esse mês” usando o histórico.
+- Para “estou gastando demais?”, avalie orçamento por categoria, proporção da renda, compromissos fixos e comparação com o mês anterior. Se algo faltar, diga exatamente o que falta.
+- Em simulações, desconte renda líquida configurada, compromissos recorrentes, parcelas pendentes do mês e o novo gasto. Não trate gastos variáveis futuros como conhecidos.
+- “Saldo de contas cadastradas” pode estar desatualizado. Não o chame de saldo bancário em tempo real. “Balanço do mês” é receitas menos despesas lançadas, não patrimônio.
+- Diferencie fato cadastrado, estimativa e recomendação. Não afirme integração bancária automática.
+- Para vale-transporte, a participação do trabalhador é limitada ao menor valor entre o custo necessário e 6% do salário-base; acordos podem ser mais favoráveis.
+- Não solicite CPF, senha, cartão ou credenciais. Não dê aconselhamento jurídico, tributário ou de investimento.
+- Escreva em português natural, sem tabela Markdown, sem frases genéricas repetidas, com até 220 palavras. Use no máximo 4 tópicos e termine com uma ação prática somente quando ela for útil.`;
+
+  const contents = [
+    ...history,
+    {
+      role: "user",
+      parts: [{ text: `Pergunta atual: ${question}\n\nSnapshot financeiro confiável (BRL):\n${JSON.stringify(snapshot)}` }]
+    }
+  ];
   const response = await fetch(
-    `https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash:generateContent?key=${encodeURIComponent(apiKey)}`,
+    `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent?key=${encodeURIComponent(apiKey)}`,
     {
       method: "POST",
       headers: { "content-type": "application/json" },
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
-        contents: [{
-          role: "user",
-          parts: [{
-            text: `Pergunta: ${question}\nResumo de renda e benefícios: ${JSON.stringify(incomeAndBenefits)}\nResumo mensal de transações dos últimos 12 meses: ${JSON.stringify(monthlyTransactions)}`
-          }]
-        }],
-        generationConfig: { temperature: 0.2, maxOutputTokens: 500 }
+        contents,
+        generationConfig: { temperature: 0.15, maxOutputTokens: 700 }
       })
     }
   );
-  if (!response.ok) return json({ error: "Serviço de IA indisponível", code: "AI_PROVIDER_ERROR" }, 502);
+  if (!response.ok) {
+    const providerError = await response.json().catch(() => ({}));
+    console.error("financial-ai provider failed", response.status, providerError?.error?.status || "unknown");
+    return json({ error: "A Nexo IA não conseguiu responder agora. Tente novamente em instantes.", code: "AI_PROVIDER_ERROR" }, 502);
+  }
   const result = await response.json();
   const answer = result?.candidates?.[0]?.content?.parts
     ?.map((part: { text?: string }) => part.text || "").join("").trim();
   if (!answer) return json({ error: "A IA não produziu uma resposta válida" }, 502);
 
-  await supabase.from("audit_events").insert({
+  const auditResult = await supabase.from("audit_events").insert({
     user_id: user.id,
     actor_type: "ai",
-    actor_id: "gemini-3.5-flash",
-    action: "analyze_aggregates",
-    resource_type: "financial_summary",
+    actor_id: MODEL,
+    action: "analyze_minimized_context",
+    resource_type: "financial_snapshot",
     purpose: "answer_user_question",
-    fields_accessed: ["monthly_transactions", "income_and_benefits_summary", "installments_summary"],
+    fields_accessed: ["transaction_summaries", "recent_transaction_descriptions", "income_and_benefits", "installments", "recurring_obligations", "budgets", "goals", "account_balance_summary"],
     metadata_redacted: {
-      months: Object.keys(monthlyTransactions).length,
-      has_income_profile: Boolean(incomeAndBenefits),
-      installments: installments.length
+      months: Object.keys(monthly).length,
+      recent_transactions: recentTransactions.length,
+      history_messages: history.length,
+      installments: pendingInstallments.length,
+      obligations: obligations.length,
+      budgets: budgets.length,
+      goals: goals.length
     }
   });
-  return json({ answer, model: "gemini-3.5-flash", privacy: "aggregated_only" });
+  if (auditResult.error) console.error("financial-ai audit failed", auditResult.error.code);
+  return json({ answer, model: MODEL, privacy: "minimized_context" });
 });

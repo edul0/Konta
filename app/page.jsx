@@ -179,6 +179,7 @@ export default function Dashboard() {
   const [messages, setMessages] = useState([
     { from: "ai", text: "Olá! Posso registrar receitas e despesas ou responder perguntas usando somente os dados reais da sua conta." }
   ]);
+  const [aiThinking, setAiThinking] = useState(false);
   const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
@@ -278,7 +279,7 @@ export default function Dashboard() {
   };
 
   const send = async (text = input) => {
-    if (!text.trim()) return;
+    if (!text.trim() || aiThinking) return;
     setMessages((m) => [...m, { from: "user", text }]);
     setInput("");
     if (!supabase) {
@@ -338,11 +339,24 @@ export default function Dashboard() {
       setMessages((m) => [...m, { from: "ai", text: `Entendi: ${understoodEntry.direction === "income" ? "receita" : "despesa"} de ${money(understoodEntry.amount)}, categoria ${understoodEntry.category}, em ${date}. Posso registrar? Responda “sim” ou “não”.` }]);
       return;
     }
-    const { data, error } = await supabase.functions.invoke("financial-ai", { body: { question: text } });
-    const reply = error
-      ? "A IA ainda não está disponível. Configure a chave gratuita do Gemini no backend para ativá-la."
-      : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
-    setMessages((m) => [...m, { from: "ai", text: reply }]);
+    const history = messages.slice(-10).map((message) => ({
+      role: message.from === "ai" ? "model" : "user",
+      text: message.text
+    }));
+    setAiThinking(true);
+    try {
+      const { data, error } = await supabase.functions.invoke("financial-ai", {
+        body: { question: text, history }
+      });
+      const reply = error
+        ? "Não consegui analisar seus dados agora. Tente novamente em alguns instantes."
+        : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
+      setMessages((m) => [...m, { from: "ai", text: reply }]);
+    } catch {
+      setMessages((m) => [...m, { from: "ai", text: "Perdi a conexão durante a análise. Confira sua internet e tente de novo." }]);
+    } finally {
+      setAiThinking(false);
+    }
   };
 
   useEffect(() => {
@@ -1650,11 +1664,12 @@ export default function Dashboard() {
           <div className="chat-body">
             <div className="whatsapp-note">Chat seguro dentro do aplicativo</div>
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>Agora</small></div>)}
+            {aiThinking && <div className="bubble ai typing-bubble">Analisando seus dados com segurança…<small>Agora</small></div>}
             <div className="quick-replies">
-              {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
+              {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} disabled={aiThinking} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
-          <div className="chat-input"><input value={input} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder="Pergunte sobre suas finanças..."/><button onClick={()=>send()}><Send size={18}/></button></div>
+          <div className="chat-input"><input value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
         </div>
       </div>}
     </main>
