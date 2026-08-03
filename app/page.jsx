@@ -181,6 +181,7 @@ export default function Dashboard() {
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
+  const [publicView, setPublicView] = useState(() => Capacitor.isNativePlatform() ? "auth" : "landing");
   const [hidden, setHidden] = useState(false);
   const [period, setPeriod] = useState("Este mês");
   const [active, setActive] = useState("Início");
@@ -461,6 +462,7 @@ export default function Dashboard() {
         return;
       }
       setAuthError("");
+      setPublicView("auth");
       if (params.get("type") === "recovery") {
         setAuthMode("reset");
         if (isWebCallback) window.history.replaceState({}, "", "/");
@@ -999,6 +1001,7 @@ export default function Dashboard() {
     setOnboarded(false);
     setProfileLoaded(false);
     setProfileName("");
+    setPublicView(Capacitor.isNativePlatform() ? "auth" : "landing");
   };
 
   const clearFinancialData = async (event) => {
@@ -1136,6 +1139,14 @@ export default function Dashboard() {
     setNotice(pairs ? `${pairs} transferências entre suas contas foram organizadas e retiradas de receitas e gastos.` : "Nenhum novo par seguro de transferência foi encontrado.");
   };
 
+  const openPublicAuth = (mode) => {
+    setAuthMode(mode);
+    setAuthError("");
+    setAuthMessage("");
+    setPublicView("auth");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
   const createInstallmentPlan = async (event) => {
     event.preventDefault();
     const total = parseBrazilianNumber(installmentForm.total);
@@ -1213,6 +1224,63 @@ export default function Dashboard() {
     );
   }
 
+  if (!authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
+    const landingFeatures = [
+      { icon: MessageCircle, title: "Converse com a Konta", text: "Pergunte quanto gastou, simule uma compra ou registre uma movimentação usando linguagem natural." },
+      { icon: FileUp, title: "Importe seus extratos", text: "Organize arquivos OFX e CSV por banco e conta, com proteção contra lançamentos duplicados." },
+      { icon: CalendarRange, title: "Antecipe compromissos", text: "Acompanhe parcelas, assinaturas, vencimentos e o impacto deles nos próximos meses." },
+      { icon: Target, title: "Transforme planos em metas", text: "Defina objetivos financeiros e acompanhe o progresso com base no que você realmente registra." }
+    ];
+    return <main className="landing-shell">
+      <nav className="landing-nav">
+        <button className="landing-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Konta — início"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></button>
+        <div className="landing-links"><a href="#recursos">Recursos</a><a href="#como-funciona">Como funciona</a><a href="#seguranca">Segurança</a><a href="#futuro">Planos</a></div>
+        <div className="landing-actions"><button className="landing-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="landing-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="landing-signup" onClick={()=>openPublicAuth("signup")}>Criar conta</button></div>
+      </nav>
+
+      <section className="landing-hero">
+        <div className="landing-hero-copy">
+          <span className="landing-pill"><Sparkles size={15}/> Finanças pessoais com clareza e IA</span>
+          <h1>Seu dinheiro faz mais sentido quando tudo se conecta.</h1>
+          <p>A Konta reúne o que você registra, organiza sua rotina financeira e transforma números em respostas simples para ajudar nas decisões do dia a dia.</p>
+          <div className="landing-cta"><button onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ChevronRight size={18}/></button><button onClick={()=>openPublicAuth("login")}>Já tenho uma conta</button></div>
+          <div className="landing-assurances"><span><ShieldCheck size={15}/> Dados separados por usuário</span><span><LockKeyhole size={15}/> Nenhuma senha bancária armazenada</span></div>
+        </div>
+        <div className="landing-product" aria-label="Apresentação das funções da Konta">
+          <div className="product-window-head"><span/><span/><span/><b>Visão financeira organizada</b></div>
+          <div className="product-window-body">
+            <article className="product-balance"><small>ENTENDA O AGORA</small><h2>Entradas, saídas e compromissos</h2><p>Uma visão clara do que aconteceu e do que ainda vem pela frente.</p><div><span>Recebimentos</span><i/><span>Gastos</span><i className="expense"/><span>Planejado</span><i className="planned"/></div></article>
+            <article className="product-ai"><div><img src="/konta-mark.png" alt=""/></div><span><small>KONTA IA</small><b>“E se eu parcelar esta compra?”</b><p>Simulações usam seu saldo cadastrado e seus compromissos mensais.</p></span></article>
+            <div className="product-mini-grid"><article><Wallet size={19}/><b>Contas organizadas</b><small>Banco e conta identificados</small></article><article><CalendarRange size={19}/><b>Próximos meses</b><small>Parcelas e assinaturas</small></article></div>
+          </div>
+        </div>
+      </section>
+
+      <section className="landing-proof"><span>CONTROLE FINANCEIRO SEM COMPLICAÇÃO</span><div><b>Registre</b><i/> <b>Organize</b><i/> <b>Entenda</b><i/> <b>Planeje</b></div></section>
+
+      <section className="landing-section" id="recursos">
+        <div className="landing-section-head"><p>RECURSOS ESSENCIAIS</p><h2>Mais do que anotar gastos.<br/>Uma visão completa da sua rotina.</h2><span>As ferramentas trabalham juntas para você não precisar montar seu controle em vários lugares.</span></div>
+        <div className="landing-feature-grid">{landingFeatures.map(({icon:Icon,title,text}, index)=><article key={title}><span>0{index+1}</span><div><Icon size={22}/></div><h3>{title}</h3><p>{text}</p></article>)}</div>
+      </section>
+
+      <section className="landing-how" id="como-funciona">
+        <div><p>DO REGISTRO À DECISÃO</p><h2>Uma rotina simples para enxergar melhor.</h2><span>Você mantém o controle. A Konta organiza e explica.</span></div>
+        <ol><li><span>1</span><div><b>Cadastre ou importe</b><p>Adicione recebimentos, gastos, contas e extratos bancários.</p></div></li><li><span>2</span><div><b>A Konta organiza</b><p>Categorias, transferências internas, parcelas e recorrências ficam conectadas.</p></div></li><li><span>3</span><div><b>Pergunte e planeje</b><p>Consulte seus dados e simule decisões antes de comprometer seu orçamento.</p></div></li></ol>
+      </section>
+
+      <section className="landing-security" id="seguranca">
+        <div className="landing-security-icon"><ShieldCheck size={35}/></div><div><p>PRIVACIDADE COMO BASE</p><h2>Seus dados financeiros continuam sendo seus.</h2><span>Login protegido, acesso individual aos registros e exclusão definitiva da conta pelo próprio aplicativo.</span></div><ul><li><CheckCircle2 size={17}/> Conexões criptografadas</li><li><CheckCircle2 size={17}/> Dados isolados por usuário</li><li><CheckCircle2 size={17}/> Extrato original não armazenado</li><li><CheckCircle2 size={17}/> Controle para limpar ou excluir</li></ul>
+      </section>
+
+      <section className="landing-future" id="futuro">
+        <div><span>ACESSO ANTECIPADO</span><h2>Comece agora. A assinatura vem depois, com calma e transparência.</h2><p>A Konta ainda não realiza cobranças. Estamos preparando a base para futuros planos e benefícios, que serão definidos e apresentados antes de qualquer assinatura.</p></div><aside><small>DISPONÍVEL AGORA</small><h3>Conta pessoal Konta</h3><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação de extratos</li><li><CheckCircle2 size={16}/> Chat com IA</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button onClick={()=>openPublicAuth("signup")}>Criar minha conta <ChevronRight size={17}/></button><p>Nenhuma cobrança ativa neste momento.</p></aside>
+      </section>
+
+      <section className="landing-final"><img src="/konta-mark.png" alt=""/><p>COMECE PELO QUE VOCÊ JÁ SABE</p><h2>Clareza financeira começa com o primeiro registro.</h2><button onClick={()=>openPublicAuth("signup")}>Experimentar a Konta <ChevronRight size={18}/></button></section>
+      <footer className="landing-footer"><div className="landing-brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
+    </main>;
+  }
+
   if (!authenticated) {
     return (
       <main className="auth-shell">
@@ -1231,6 +1299,7 @@ export default function Dashboard() {
         </section>
         <section className="auth-form-wrap">
           <form className="auth-form" onSubmit={authenticate}>
+            {!Capacitor.isNativePlatform() && <button type="button" className="back-to-landing" onClick={()=>setPublicView("landing")}>← Voltar para apresentação</button>}
             <div className="mobile-auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div>
             <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : authMode === "recovery" ? "RECUPERE SEU ACESSO" : "COMECE AGORA"}</p>
             <h2>{authMode === "login" ? "Entre na sua conta" : authMode === "recovery" ? "Esqueceu sua senha?" : "Crie sua conta"}</h2>
