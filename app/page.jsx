@@ -9,7 +9,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
-  FileUp, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Target, TrendingUp,
+  FileUp, Moon, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Sun, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -197,6 +197,14 @@ export default function Dashboard() {
   const [clearDataModal, setClearDataModal] = useState(false);
   const [clearDataConfirmation, setClearDataConfirmation] = useState("");
   const [clearDataSaving, setClearDataSaving] = useState(false);
+  const [deleteAccountModal, setDeleteAccountModal] = useState(false);
+  const [deleteAccountConfirmation, setDeleteAccountConfirmation] = useState("");
+  const [deleteAccountPassword, setDeleteAccountPassword] = useState("");
+  const [deleteAccountSaving, setDeleteAccountSaving] = useState(false);
+  const [theme, setTheme] = useState(() => {
+    if (typeof window === "undefined") return "light";
+    return localStorage.getItem("konta-theme") || (window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light");
+  });
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
@@ -209,6 +217,14 @@ export default function Dashboard() {
   });
 
   const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
+
+  useEffect(() => {
+    document.documentElement.dataset.theme = theme;
+    document.documentElement.style.colorScheme = theme;
+    localStorage.setItem("konta-theme", theme);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d1713" : "#f6f8f6");
+  }, [theme]);
+
   async function syncNativeNotifications(data, askPermission = false) {
     if (!Capacitor.isNativePlatform()) return false;
     let permission = await LocalNotifications.checkPermissions();
@@ -976,6 +992,51 @@ export default function Dashboard() {
     setNotice(`${Number(data || 0)} registros financeiros foram removidos. Seu login e perfil continuam ativos.`);
   };
 
+  const deleteUserAccount = async (event) => {
+    event.preventDefault();
+    if (deleteAccountConfirmation !== "EXCLUIR MINHA CONTA") {
+      setNotice("Digite EXCLUIR MINHA CONTA exatamente como aparece.");
+      return;
+    }
+    if (!deleteAccountPassword) {
+      setNotice("Informe sua senha atual para confirmar sua identidade.");
+      return;
+    }
+    setDeleteAccountSaving(true);
+    try {
+      const { data: userData, error: userError } = await supabase.auth.getUser();
+      const userEmail = userData.user?.email;
+      if (userError || !userEmail) throw new Error("SESSION_EXPIRED");
+      const reauthentication = await supabase.auth.signInWithPassword({ email: userEmail, password: deleteAccountPassword });
+      if (reauthentication.error) throw new Error("INVALID_PASSWORD");
+      const { data, error } = await supabase.functions.invoke("delete-account", {
+        body: { confirmation: deleteAccountConfirmation }
+      });
+      if (error || !data?.deleted) throw new Error("DELETE_FAILED");
+      if (Capacitor.isNativePlatform()) {
+        const pending = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
+        const owned = pending.notifications.filter((item) => item.extra?.source === "nexo");
+        if (owned.length) await LocalNotifications.cancel({ notifications: owned.map(({ id }) => ({ id })) }).catch(() => {});
+      }
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      setDeleteAccountModal(false);
+      setDeleteAccountConfirmation("");
+      setDeleteAccountPassword("");
+      setProfile(null);
+      setOnboarded(false);
+      setProfileLoaded(false);
+      setAuthenticated(false);
+      setAuthMode("login");
+      setAuthMessage("Sua conta e seus dados foram excluídos permanentemente.");
+    } catch (error) {
+      if (error?.message === "INVALID_PASSWORD") setNotice("Senha atual incorreta. A conta não foi excluída.");
+      else if (error?.message === "SESSION_EXPIRED") setNotice("Sua sessão expirou. Entre novamente antes de excluir a conta.");
+      else setNotice("Não foi possível excluir a conta. Nenhuma nova tentativa será feita automaticamente.");
+    } finally {
+      setDeleteAccountSaving(false);
+    }
+  };
+
   const importBankStatement = async (event) => {
     event.preventDefault();
     if (!importForm.file || !importForm.institution.trim() || !importForm.account.trim()) {
@@ -1393,6 +1454,7 @@ export default function Dashboard() {
         <header>
           <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
+            <button className="icon-btn theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={19}/> : <Moon size={19}/>}</button>
             <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
             <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
             <button className="connect" onClick={() => setActive("Renda")}><CircleDollarSign size={18}/> Configurar renda</button>
@@ -1706,8 +1768,10 @@ export default function Dashboard() {
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
+            <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={logout}>Sair da conta</button></div></article>
             <article className="panel settings-card danger-settings"><Trash2 size={24}/><div><h3>Limpar dados financeiros</h3><p>Apaga contas, movimentações, parcelas, metas, orçamentos, renda, importações e histórico da IA. Seu login e nome são preservados.</p><button onClick={()=>{setClearDataConfirmation("");setClearDataModal(true);}}>Iniciar limpeza</button></div></article>
+            <article className="panel settings-card danger-settings delete-account-card"><Trash2 size={24}/><div><h3>Excluir minha conta</h3><p>Remove definitivamente seu login, perfil e todos os dados vinculados. Esta ação não pode ser desfeita.</p><button onClick={()=>{setDeleteAccountConfirmation("");setDeleteAccountPassword("");setDeleteAccountModal(true);}}>Excluir conta do aplicativo</button></div></article>
           </div>}
         </section>}
       </section>
@@ -1742,6 +1806,21 @@ export default function Dashboard() {
           <label>Digite <b>LIMPAR</b> para confirmar<input value={clearDataConfirmation} onChange={(event)=>setClearDataConfirmation(event.target.value)} autoComplete="off" placeholder="LIMPAR"/></label>
           <button className="danger-submit" disabled={clearDataSaving || clearDataConfirmation !== "LIMPAR"}>{clearDataSaving ? "Limpando com segurança..." : "Apagar dados permanentemente"}</button>
           <button type="button" className="secondary-form-button" disabled={clearDataSaving} onClick={()=>setClearDataModal(false)}>Cancelar</button>
+        </form>
+      </div>}
+
+      {deleteAccountModal && <div className="modal-overlay" onClick={()=>!deleteAccountSaving && setDeleteAccountModal(false)}>
+        <form className="connect-modal clear-data-modal delete-account-modal" onSubmit={deleteUserAccount} onClick={(event)=>event.stopPropagation()}>
+          <button type="button" className="modal-close" disabled={deleteAccountSaving} onClick={()=>setDeleteAccountModal(false)} aria-label="Fechar exclusão de conta"><X size={18}/></button>
+          <div className="modal-icon danger"><Trash2 size={22}/></div>
+          <p className="eyebrow">EXCLUSÃO DEFINITIVA</p>
+          <h2>Excluir sua conta Konta?</h2>
+          <p className="modal-copy">Seu acesso será encerrado e todos os dados associados serão apagados permanentemente.</p>
+          <ul className="clear-data-list"><li>Login e perfil pessoal</li><li>Contas, movimentações e extratos importados</li><li>Parcelas, assinaturas, metas e orçamentos</li><li>Renda e histórico de conversas com a Konta</li></ul>
+          <label>Digite <b>EXCLUIR MINHA CONTA</b><input value={deleteAccountConfirmation} onChange={(event)=>setDeleteAccountConfirmation(event.target.value)} autoComplete="off" placeholder="EXCLUIR MINHA CONTA"/></label>
+          <label>Confirme sua senha atual<input type="password" value={deleteAccountPassword} onChange={(event)=>setDeleteAccountPassword(event.target.value)} autoComplete="current-password" placeholder="Sua senha"/></label>
+          <button className="danger-submit" disabled={deleteAccountSaving || deleteAccountConfirmation !== "EXCLUIR MINHA CONTA" || !deleteAccountPassword}>{deleteAccountSaving ? "Excluindo conta com segurança..." : "Excluir conta permanentemente"}</button>
+          <button type="button" className="secondary-form-button" disabled={deleteAccountSaving} onClick={()=>setDeleteAccountModal(false)}>Cancelar e manter minha conta</button>
         </form>
       </div>}
 
