@@ -3,5 +3,10 @@
   "appName": "Nexo Finanças",
   "webDir": "dist",
   "server": { "androidScheme": "https" },
-  "android": { "allowMixedContent": false }
+  "android": { "allowMixedContent": false },
+  "plugins": {
+    "LocalNotifications": {
+      "iconColor": "#168B61"
+    }
+  }
 }

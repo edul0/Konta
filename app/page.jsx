@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
+import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -78,6 +79,53 @@ function monthlyDate(firstDate, offset) {
   const [year, month, day] = firstDate.split("-").map(Number);
   const lastDay = new Date(year, month + offset, 0).getDate();
   return new Date(year, month - 1 + offset, Math.min(day, lastDay)).toISOString().slice(0, 10);
+}
+
+function notificationId(value) {
+  let hash = 0;
+  for (const char of value) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
+  return 100000 + Math.abs(hash % 1900000000);
+}
+
+function buildFinancialAlerts(data) {
+  const now = new Date();
+  const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
+  const alerts = [];
+  const addDueAlert = (kind, item, dueValue, title) => {
+    const due = new Date(`${dueValue}T00:00:00`);
+    const days = Math.ceil((due - today) / 86400000);
+    if (days > 3) return;
+    const overdue = days < 0;
+    alerts.push({
+      key: `${kind}:${item.id}:${dueValue}`,
+      type: overdue ? "danger" : days === 0 ? "warning" : "info",
+      title: overdue ? `${title} em atraso` : days === 0 ? `${title} vence hoje` : `${title} vence em ${days} dias`,
+      body: `${item.title || "Compromisso"} · ${money(Number(item.amount || 0))}`,
+      date: dueValue,
+      target: "Planejamento"
+    });
+  };
+  (data.obligations || []).forEach((item) => addDueAlert("obligation", item, item.next_due_date, "Cobrança"));
+  (data.installments || []).filter((item) => !["paid", "cancelled"].includes(item.status))
+    .forEach((item) => addDueAlert("installment", { ...item, title: `Parcela ${item.installment_number}` }, item.due_date, "Parcela"));
+  const monthExpenses = (data.transactions || []).filter((entry) => {
+    const date = new Date(entry.occurred_at);
+    return entry.direction === "expense" && date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+  });
+  for (const budget of data.budgets || []) {
+    const spent = monthExpenses.filter((entry) =>
+      (entry.category || "Outros").toLocaleLowerCase("pt-BR") === budget.category.toLocaleLowerCase("pt-BR")
+    ).reduce((sum, entry) => sum + Number(entry.amount), 0);
+    const percentage = Number(budget.limit_amount) > 0 ? Math.round(spent / Number(budget.limit_amount) * 100) : 0;
+    if (percentage >= 80) alerts.push({
+      key: `budget:${budget.id}:${now.getFullYear()}-${now.getMonth() + 1}`,
+      type: percentage >= 100 ? "danger" : "warning",
+      title: percentage >= 100 ? `Limite de ${budget.category} ultrapassado` : `Atenção ao orçamento de ${budget.category}`,
+      body: `${percentage}% usado · ${money(spent)} de ${money(Number(budget.limit_amount))}`,
+      target: "Orçamento"
+    });
+  }
+  return alerts.sort((a, b) => (a.type === "danger" ? -1 : 1) - (b.type === "danger" ? -1 : 1)).slice(0, 30);
 }
 
 function understandFinancialEntry(message) {
@@ -158,6 +206,9 @@ export default function Dashboard() {
   const [editingAccountId, setEditingAccountId] = useState(null);
   const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
+  const [notificationCenter, setNotificationCenter] = useState(false);
+  const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
+  const [insightVisible, setInsightVisible] = useState(true);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -167,6 +218,65 @@ export default function Dashboard() {
   });
 
   const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
+  async function syncNativeNotifications(data, askPermission = false) {
+    if (!Capacitor.isNativePlatform()) return false;
+    let permission = await LocalNotifications.checkPermissions();
+    if (askPermission && permission.display !== "granted") permission = await LocalNotifications.requestPermissions();
+    setNotificationPermission(permission.display);
+    if (permission.display !== "granted") return false;
+    await LocalNotifications.createChannel({
+      id: "financial-alerts",
+      name: "Avisos financeiros",
+      description: "Vencimentos, parcelas e limites do orçamento",
+      importance: 4,
+      visibility: 1,
+      vibration: true
+    });
+    const pending = await LocalNotifications.getPending();
+    const owned = pending.notifications.filter((item) => item.extra?.source === "nexo");
+    if (owned.length) await LocalNotifications.cancel({ notifications: owned.map(({ id }) => ({ id })) });
+    const now = new Date();
+    const scheduled = [];
+    for (const alert of buildFinancialAlerts(data)) {
+      let at;
+      if (alert.date) {
+        at = new Date(`${alert.date}T09:00:00`);
+        at.setDate(at.getDate() - 1);
+      }
+      const immediate = !at || at <= now;
+      const dailyKey = `nexo-notified:${alert.key}:${now.toISOString().slice(0, 10)}`;
+      if (immediate && localStorage.getItem(dailyKey)) continue;
+      if (immediate) {
+        at = new Date(Date.now() + 4000 + scheduled.length * 1000);
+        localStorage.setItem(dailyKey, "1");
+      }
+      scheduled.push({
+        id: notificationId(alert.key),
+        title: alert.title,
+        body: alert.body,
+        channelId: "financial-alerts",
+        schedule: { at, allowWhileIdle: true },
+        extra: { source: "nexo", target: alert.target }
+      });
+    }
+    if (scheduled.length) await LocalNotifications.schedule({ notifications: scheduled });
+    return true;
+  }
+
+  const enableNotifications = async () => {
+    if (!Capacitor.isNativePlatform()) {
+      setNotificationCenter(true);
+      setNotice("No computador, seus avisos ficam disponíveis no sino. No Android, também aparecem como notificações do sistema.");
+      return;
+    }
+    try {
+      const enabled = await syncNativeNotifications(liveData, true);
+      setNotice(enabled ? "Notificações financeiras ativadas no aparelho." : "Permissão de notificações não concedida.");
+    } catch {
+      setNotice("Não foi possível configurar as notificações neste aparelho.");
+    }
+  };
+
   const send = async (text = input) => {
     if (!text.trim()) return;
     setMessages((m) => [...m, { from: "user", text }]);
@@ -234,6 +344,18 @@ export default function Dashboard() {
       : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
     setMessages((m) => [...m, { from: "ai", text: reply }]);
   };
+
+  useEffect(() => {
+    if (!Capacitor.isNativePlatform()) return undefined;
+    let actionListener;
+    LocalNotifications.addListener("localNotificationActionPerformed", (event) => {
+      const target = event.notification.extra?.target;
+      if (target) setActive(target);
+      setNotificationCenter(true);
+    }).then((listener) => { actionListener = listener; });
+    LocalNotifications.checkPermissions().then((permission) => setNotificationPermission(permission.display));
+    return () => actionListener?.remove();
+  }, []);
 
   useEffect(() => {
     if (!supabase) return;
@@ -368,7 +490,7 @@ export default function Dashboard() {
         }
       }
       if (mounted) {
-        setLiveData({
+        const nextData = {
           accounts: accounts.data || [],
           transactions: entries.data || [],
           goals: goals.data || [],
@@ -377,7 +499,9 @@ export default function Dashboard() {
           plans: plans.data || [],
           installments: installments.data || [],
           budgets: budgets.data || []
-        });
+        };
+        setLiveData(nextData);
+        syncNativeNotifications(nextData).catch(() => {});
         setIncomeProfile(income.data || null);
         setProfile(profileResult.data || null);
         setProfileName(profileResult.data?.display_name || "");
@@ -904,7 +1028,7 @@ export default function Dashboard() {
             <p>Renda, benefícios e inteligência artificial para organizar sua vida financeira com privacidade.</p>
             <div className="security-points">
               <span><LockKeyhole size={17}/> Criptografia em todas as conexões</span>
-              <span><Fingerprint size={17}/> Acesso protegido por biometria</span>
+              <span><Fingerprint size={17}/> Sessão protegida neste aparelho</span>
               <span><EyeOff size={17}/> Nenhuma senha bancária armazenada</span>
             </div>
           </div>
@@ -1028,7 +1152,7 @@ export default function Dashboard() {
   const simulatedRemaining = simulationIncome > 0
     ? simulationIncome - monthlyRecurringTotal - monthlyPendingInstallments - simulatedMonthly
     : 0;
-  const chartData = Array.from({ length: 6 }, (_, offset) => {
+  const monthlyChartData = Array.from({ length: 6 }, (_, offset) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
     const entries = liveData.transactions.filter((entry) => {
       const occurred = new Date(entry.occurred_at);
@@ -1038,6 +1162,19 @@ export default function Dashboard() {
       sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
     return { name: date.toLocaleDateString("pt-BR", { month: "short" }).replace(".", ""), value };
   });
+  const weeklyChartData = Array.from({ length: 5 }, (_, offset) => {
+    const startDay = 1 + offset * 7;
+    const endDay = Math.min(startDay + 6, new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
+    const entries = monthEntries.filter((entry) => {
+      const day = new Date(entry.occurred_at).getDate();
+      return day >= startDay && day <= endDay;
+    });
+    return {
+      name: `${String(startDay).padStart(2, "0")}–${String(endDay).padStart(2, "0")}`,
+      value: entries.reduce((sum, entry) => sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0)
+    };
+  }).filter((item, index) => index * 7 + 1 <= new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
+  const chartData = period === "Este mês" ? weeklyChartData : monthlyChartData;
   const reportExpenses = liveData.transactions.filter((entry) => entry.direction === "expense");
   const expenseTotal = reportExpenses.reduce((sum, entry) => sum + Number(entry.amount), 0);
   const categoryMap = reportExpenses.reduce((map, entry) => {
@@ -1088,6 +1225,7 @@ export default function Dashboard() {
     const matchesSearch = !query || `${entry.description} ${entry.category || ""}`.toLocaleLowerCase("pt-BR").includes(query);
     return matchesDirection && matchesSearch;
   });
+  const financialAlerts = buildFinancialAlerts(liveData);
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   const manualEntryPanel = (
@@ -1149,8 +1287,8 @@ export default function Dashboard() {
         <header>
           <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
-            <button className="icon-btn"><Search size={19}/></button>
-            <button className="icon-btn notification"><Bell size={19}/><i/></button>
+            <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
+            <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
             <button className="connect" onClick={() => setActive("Renda")}><CircleDollarSign size={18}/> Configurar renda</button>
           </div>
         </header>
@@ -1174,7 +1312,7 @@ export default function Dashboard() {
 
         <div className="grid">
           <section className="panel chart-panel">
-            <div className="panel-head"><div><h3>Fluxo financeiro mensal</h3><p>Receitas menos despesas nos últimos 6 meses</p></div><button><MoreHorizontal/></button></div>
+            <div className="panel-head"><div><h3>Fluxo financeiro</h3><p>{period === "Este mês" ? "Resultado líquido por semana neste mês" : "Receitas menos despesas nos últimos 6 meses"}</p></div></div>
             <div className="chart-wrap">
               <ResponsiveContainer width="100%" height="100%">
                 <AreaChart data={chartData} margin={{ top: 15, right: 5, bottom: 0, left: 5 }}>
@@ -1189,7 +1327,7 @@ export default function Dashboard() {
           </section>
 
           <section className="panel month-panel">
-            <div className="panel-head"><div><h3>Resumo do mês</h3><p>{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</p></div><button><MoreHorizontal/></button></div>
+            <div className="panel-head"><div><h3>Resumo do mês</h3><p>{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</p></div></div>
             <div className="income-row">
               <div><span className="money-icon incoming"><ArrowDownLeft size={18}/></span><p>Receitas</p><b>{displayMoney(income)}</b></div>
               <div><span className="money-icon outgoing"><ArrowUpRight size={18}/></span><p>Despesas</p><b>{displayMoney(expenses)}</b></div>
@@ -1224,12 +1362,12 @@ export default function Dashboard() {
           </section>
         </div>
 
-        <div className="insight">
+        {insightVisible && <div className="insight">
           <div className="insight-icon"><Bot size={22}/></div>
           <div><span>NEXO IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
           <button onClick={() => setChat(true)}>Ver sugestão <ChevronRight size={16}/></button>
-          <button className="close-insight"><X size={17}/></button>
-        </div>
+          <button className="close-insight" onClick={()=>setInsightVisible(false)} aria-label="Fechar resumo"><X size={17}/></button>
+        </div>}
         </> : <section className="section-page">
           {active === "Contas" && <>
             <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Cadastre o saldo atual e vincule cada movimentação à conta correta.</p></div><span className="result-count">{liveData.accounts.length} contas</span></div>
@@ -1442,12 +1580,30 @@ export default function Dashboard() {
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
+            <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={logout}>Sair da conta</button></div></article>
           </div>}
         </section>}
       </section>
 
-      <button className="floating-chat" onClick={() => setChat(true)}><MessageCircle size={24}/><span>1</span></button>
+      <button className="floating-chat" onClick={() => setChat(true)} aria-label="Abrir assistente"><MessageCircle size={24}/></button>
+
+      {notificationCenter && <div className="modal-overlay" onClick={()=>setNotificationCenter(false)}>
+        <section className="connect-modal notification-center" onClick={(event)=>event.stopPropagation()}>
+          <button type="button" className="modal-close" onClick={()=>setNotificationCenter(false)} aria-label="Fechar avisos"><X size={18}/></button>
+          <div className="modal-icon"><Bell size={22}/></div>
+          <p className="eyebrow">CENTRAL DE AVISOS</p>
+          <h2>O que precisa da sua atenção</h2>
+          <p className="modal-copy">Avisos calculados agora com seus vencimentos, parcelas e limites reais.</p>
+          <div className="notification-list">
+            {financialAlerts.map((alert)=><button key={alert.key} className={`notification-item ${alert.type}`} onClick={()=>{setActive(alert.target);setNotificationCenter(false);}}>
+              <span><Bell size={15}/></span><div><b>{alert.title}</b><small>{alert.body}</small></div><ChevronRight size={16}/>
+            </button>)}
+            {!financialAlerts.length && <div className="empty-state">Nenhum aviso importante neste momento.</div>}
+          </div>
+          {Capacitor.isNativePlatform() && <button className="auth-submit" onClick={enableNotifications}>{notificationPermission === "granted" ? "Atualizar notificações do aparelho" : "Ativar notificações no aparelho"}</button>}
+        </section>
+      </div>}
 
       {editingEntry && <div className="modal-overlay" onClick={()=>setEditingEntry(null)}>
         <form className="connect-modal entry-editor" onSubmit={updateEntry} onClick={event=>event.stopPropagation()}>
@@ -1488,12 +1644,12 @@ export default function Dashboard() {
         <div className="chat" onClick={(e) => e.stopPropagation()}>
           <div className="chat-header">
             <div className="bot-avatar"><Bot size={22}/></div>
-            <div><b>Nexo IA</b><small><i/> online agora</small></div>
+            <div><b>Nexo IA</b><small><i/> assistente do aplicativo</small></div>
             <button onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">
             <div className="whatsapp-note">Chat seguro dentro do aplicativo</div>
-            {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>09:{42+i}</small></div>)}
+            {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>Agora</small></div>)}
             <div className="quick-replies">
               {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} onClick={() => send(q)}>{q}</button>)}
             </div>
