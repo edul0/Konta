@@ -1,6 +1,6 @@
 {
   "appId": "br.com.nexo.financas",
-  "appName": "Nexo Finanças",
+  "appName": "Konta",
   "webDir": "dist",
   "server": { "androidScheme": "https" },
   "android": { "allowMixedContent": false },

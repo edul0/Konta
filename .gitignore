@@ -10,4 +10,5 @@ npm-debug.log*
 dist/
 outputs/
 work/
+tmp/
 android/app/build/

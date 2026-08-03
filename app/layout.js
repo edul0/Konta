@@ -1,8 +1,13 @@
 import "./globals.css";
 
 export const metadata = {
-  title: "Nexo — sua vida financeira, em um só lugar",
-  description: "Renda, benefícios e inteligência artificial para cuidar melhor do seu dinheiro."
+  title: "Konta — clareza para cuidar do seu dinheiro",
+  description: "Sua assistente financeira para entender, planejar e cuidar melhor do seu dinheiro.",
+  openGraph: {
+    title: "Konta — clareza para cuidar do seu dinheiro",
+    description: "Sua assistente financeira para entender, planejar e cuidar melhor do seu dinheiro.",
+    images: ["https://nexo-financas-ia.eduardo007brazil.chatgpt.site/og.png"]
+  }
 };
 
 export default function RootLayout({ children }) {

@@ -177,7 +177,7 @@ export default function Dashboard() {
   const [input, setInput] = useState("");
   const [pendingEntry, setPendingEntry] = useState(null);
   const [messages, setMessages] = useState([
-    { from: "ai", text: "Olá! Posso registrar receitas e despesas ou responder perguntas usando somente os dados reais da sua conta." }
+    { from: "ai", text: "Olá! Eu sou a Konta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
   ]);
   const [aiThinking, setAiThinking] = useState(false);
   const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
@@ -1011,7 +1011,7 @@ export default function Dashboard() {
       <main className="auth-shell">
         <section className="auth-brand">
           <div className="auth-brand-inner">
-            <div className="brand auth-logo"><span className="brand-mark">n</span><span>nexo</span></div>
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
             <span className="auth-kicker"><ShieldCheck size={16}/> Recuperação protegida</span>
             <h1>Crie uma nova senha.</h1>
             <p>Use uma senha exclusiva para manter seus dados financeiros protegidos.</p>
@@ -1036,7 +1036,7 @@ export default function Dashboard() {
       <main className="auth-shell">
         <section className="auth-brand">
           <div className="auth-brand-inner">
-            <div className="brand auth-logo"><span className="brand-mark">n</span><span>nexo</span></div>
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
             <span className="auth-kicker"><ShieldCheck size={16}/> Segurança desde o primeiro acesso</span>
             <h1>Seu dinheiro.<br/>Sob seu controle.</h1>
             <p>Renda, benefícios e inteligência artificial para organizar sua vida financeira com privacidade.</p>
@@ -1049,7 +1049,7 @@ export default function Dashboard() {
         </section>
         <section className="auth-form-wrap">
           <form className="auth-form" onSubmit={authenticate}>
-            <div className="mobile-auth-logo"><span className="brand-mark">n</span><b>nexo</b></div>
+            <div className="mobile-auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div>
             <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : authMode === "recovery" ? "RECUPERE SEU ACESSO" : "COMECE AGORA"}</p>
             <h2>{authMode === "login" ? "Entre na sua conta" : authMode === "recovery" ? "Esqueceu sua senha?" : "Crie sua conta"}</h2>
             <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : authMode === "recovery" ? "Enviaremos um link seguro para o seu e-mail." : "Leva menos de dois minutos."}</p>
@@ -1072,26 +1072,26 @@ export default function Dashboard() {
   }
 
   if (authenticated && !profileLoaded) {
-    return <main className="profile-loading"><div className="brand"><span className="brand-mark">n</span><span>nexo</span></div><span className="loading-spinner"/><p>Carregando seu perfil protegido...</p><button onClick={logout}>Sair da conta</button></main>;
+    return <main className="profile-loading"><div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div><span className="loading-spinner"/><p>Carregando seu perfil protegido...</p><button onClick={logout}>Sair da conta</button></main>;
   }
 
   if (!onboarded) {
     const features = [
-      { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Mande uma mensagem como você falaria com alguém de confiança. A Nexo transforma suas perguntas em respostas claras, números e próximos passos." },
-      { icon: Landmark, color: "blue", title: "Sua rotina financeira organizada", text: "Cadastre sua renda, benefícios, contas e extratos. A Nexo organiza tudo para você entender quanto entra, quanto sai e quanto pode guardar." },
+      { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Converse naturalmente com a Konta. Ela transforma suas perguntas em respostas claras, números e próximos passos." },
+      { icon: Landmark, color: "blue", title: "Sua rotina financeira organizada", text: "Cadastre sua renda, benefícios, contas e extratos. A Konta organiza tudo para você entender quanto entra, quanto sai e quanto pode guardar." },
       { icon: CalendarRange, color: "orange", title: "Menos surpresas no fim do mês", text: "Antecipe compromissos, reconheça gastos recorrentes e identifique movimentações incomuns antes que elas atrapalhem seus planos." },
-      { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Nexo calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
+      { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Konta calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
     ];
     return (
       <main className="onboarding">
         <header className="onboarding-header">
-          <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark">n</span><b>nexo</b></div>
+          <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div>
           <div className="onboarding-header-actions"><span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span><button onClick={logout}><LockKeyhole size={15}/> Sair da conta</button></div>
         </header>
         <section className="onboarding-hero">
           <p className="eyebrow">CLAREZA PARA ESCOLHER MELHOR</p>
           <h1>Enxergue seu presente.<br/>Construa o que vem depois.</h1>
-          <p className="onboarding-subtitle">A Nexo reúne os dados que você cadastrar e transforma registros reais em decisões práticas pelo chat do aplicativo.</p>
+          <p className="onboarding-subtitle">A Konta reúne os dados que você cadastrar e transforma registros reais em decisões práticas pelo chat do aplicativo.</p>
         </section>
         <section className="feature-grid">
           {features.map(({icon: Icon, color, title, text}, index) => (
@@ -1271,7 +1271,7 @@ export default function Dashboard() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark">n</span><span>nexo</span></div>
+        <div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
         <nav>
           {[
             ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
@@ -1285,8 +1285,8 @@ export default function Dashboard() {
         <div className="sidebar-spacer"/>
         <div className="ai-card">
           <div className="ai-icon"><Sparkles size={18}/></div>
-          <b>Nexo IA</b>
-          <p>Seu dinheiro, explicado de um jeito simples.</p>
+          <b>Konta</b>
+          <p>Sua parceira financeira: clara, atenta e sem julgamentos.</p>
           <button onClick={() => setChat(true)}>Conversar agora <ChevronRight size={15}/></button>
         </div>
         <button className={active === "Configurações" ? "nav-item active" : "nav-item"} onClick={() => setActive("Configurações")}><Settings size={19}/><span>Configurações</span></button>
@@ -1657,8 +1657,8 @@ export default function Dashboard() {
       {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
         <div className="chat" onClick={(e) => e.stopPropagation()}>
           <div className="chat-header">
-            <div className="bot-avatar"><Bot size={22}/></div>
-            <div><b>Nexo IA</b><small><i/> assistente do aplicativo</small></div>
+            <div className="bot-avatar"><img src="/konta-mark.png" alt="Konta"/></div>
+            <div><b>Konta</b><small><i/> sua assistente financeira</small></div>
             <button onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">

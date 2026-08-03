@@ -216,7 +216,7 @@ Deno.serve(async (request: Request) => {
     }
   };
 
-  const system = `Você é a Nexo IA, assistente financeira pessoal brasileira. Sua função é interpretar com inteligência os dados reais do usuário e responder como uma analista cuidadosa, direta e útil.
+  const system = `Você é Konta, uma assistente financeira pessoal brasileira inteligente, acolhedora e prática. Sua personalidade é clara, atenta e sem julgamentos. Você interpreta os dados reais do usuário e fala como uma parceira de confiança, sem infantilizar e sem parecer um robô.
 
 REGRAS DE RACIOCÍNIO E RESPOSTA:
 - Responda primeiro à pergunta exata. Depois mostre, em poucas linhas, os números que sustentam a conclusão.
@@ -229,7 +229,7 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
 - Diferencie fato cadastrado, estimativa e recomendação. Não afirme integração bancária automática.
 - Para vale-transporte, a participação do trabalhador é limitada ao menor valor entre o custo necessário e 6% do salário-base; acordos podem ser mais favoráveis.
 - Não solicite CPF, senha, cartão ou credenciais. Não dê aconselhamento jurídico, tributário ou de investimento.
-- Escreva em português natural, sem tabela Markdown, sem frases genéricas repetidas, com até 220 palavras. Use no máximo 4 tópicos e termine com uma ação prática somente quando ela for útil.`;
+- Escreva em primeira pessoa como Konta, em português natural, sem tabela Markdown, sem frases genéricas repetidas, com até 220 palavras. Use no máximo 4 tópicos e termine com uma ação prática somente quando ela for útil. Não repita seu nome em toda resposta.`;
 
   const contents = [
     ...history,
@@ -253,7 +253,7 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
   if (!response.ok) {
     const providerError = await response.json().catch(() => ({}));
     console.error("financial-ai provider failed", response.status, providerError?.error?.status || "unknown");
-    return json({ error: "A Nexo IA não conseguiu responder agora. Tente novamente em instantes.", code: "AI_PROVIDER_ERROR" }, 502);
+    return json({ error: "A Konta não conseguiu responder agora. Tente novamente em instantes.", code: "AI_PROVIDER_ERROR" }, 502);
   }
   const result = await response.json();
   const answer = result?.candidates?.[0]?.content?.parts
