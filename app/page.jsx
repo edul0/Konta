@@ -105,7 +105,9 @@ function buildFinancialAlerts(data) {
     .forEach((item) => addDueAlert("installment", { ...item, title: `Parcela ${item.installment_number}` }, item.due_date, "Parcela"));
   const monthExpenses = (data.transactions || []).filter((entry) => {
     const date = new Date(entry.occurred_at);
-    return entry.direction === "expense" && date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
+    return entry.direction === "expense" && entry.movement_type !== "transfer"
+      && entry.status !== "cancelled" && entry.status !== "pending" && !entry.pending
+      && date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
   });
   for (const budget of data.budgets || []) {
     const spent = monthExpenses.filter((entry) =>
@@ -157,7 +159,7 @@ export default function Dashboard() {
   const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
   const [installmentSaving, setInstallmentSaving] = useState(false);
   const [manualEntrySaving, setManualEntrySaving] = useState(false);
-  const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", account_id: "", date: new Date().toISOString().slice(0, 10) });
+  const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", account_id: "", date: new Date().toISOString().slice(0, 10), status: "settled" });
   const [editingEntry, setEditingEntry] = useState(null);
   const [editEntrySaving, setEditEntrySaving] = useState(false);
   const [goalModal, setGoalModal] = useState(false);
@@ -171,10 +173,12 @@ export default function Dashboard() {
   const [transactionSearch, setTransactionSearch] = useState("");
   const [transactionDirection, setTransactionDirection] = useState("all");
   const [transactionTool, setTransactionTool] = useState(null);
+  const [transferSaving, setTransferSaving] = useState(false);
+  const [transferForm, setTransferForm] = useState({ from: "", to: "", amount: "", description: "Transferência entre contas", date: new Date().toISOString().slice(0, 10) });
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState(null);
-  const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "" });
+  const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
   const [notificationCenter, setNotificationCenter] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
@@ -631,7 +635,9 @@ export default function Dashboard() {
       description: manualEntry.description.trim(),
       category: manualEntry.category.trim() || (manualEntry.direction === "income" ? "Receita" : "Outros"),
       occurred_at: new Date(`${manualEntry.date}T12:00:00`).toISOString(),
-      pending: false,
+      pending: manualEntry.status === "pending",
+      status: manualEntry.status,
+      movement_type: "regular",
       source: "manual",
       metadata: { registered_via: "quick_entry" }
     });
@@ -641,10 +647,33 @@ export default function Dashboard() {
       return;
     }
     const wasIncome = manualEntry.direction === "income";
-    setManualEntry({ direction: manualEntry.direction, amount: "", description: "", category: "", account_id: manualEntry.account_id, date: new Date().toISOString().slice(0, 10) });
+    setManualEntry({ direction: manualEntry.direction, amount: "", description: "", category: "", account_id: manualEntry.account_id, date: new Date().toISOString().slice(0, 10), status: "settled" });
     setTransactionTool(null);
     setDataVersion((version) => version + 1);
     setNotice(`${wasIncome ? "Recebimento" : "Gasto"} registrado com sucesso.`);
+  };
+
+  const createTransfer = async (event) => {
+    event.preventDefault();
+    const amount = parseBrazilianNumber(transferForm.amount);
+    if (!transferForm.from || !transferForm.to || transferForm.from === transferForm.to || amount <= 0) {
+      setNotice("Escolha duas contas diferentes e informe um valor maior que zero.");
+      return;
+    }
+    setTransferSaving(true);
+    const { error } = await supabase.rpc("create_account_transfer", {
+      p_from_account_id: transferForm.from,
+      p_to_account_id: transferForm.to,
+      p_amount: amount,
+      p_description: transferForm.description.trim() || "Transferência entre contas",
+      p_occurred_at: new Date(`${transferForm.date}T12:00:00`).toISOString()
+    });
+    setTransferSaving(false);
+    if (error) { setNotice("Não foi possível realizar a transferência. Confira as contas e tente novamente."); return; }
+    setTransferForm({ from: "", to: "", amount: "", description: "Transferência entre contas", date: new Date().toISOString().slice(0, 10) });
+    setTransactionTool(null);
+    setDataVersion((version) => version + 1);
+    setNotice("Transferência registrada sem alterar receitas ou despesas.");
   };
 
   const openEntryEditor = (entry) => setEditingEntry({
@@ -654,7 +683,8 @@ export default function Dashboard() {
     description: entry.description,
     category: entry.category || "",
     account_id: entry.account_id || "",
-    date: new Date(entry.occurred_at).toISOString().slice(0, 10)
+    date: new Date(entry.occurred_at).toISOString().slice(0, 10),
+    status: entry.status || (entry.pending ? "pending" : "settled")
   });
 
   const updateEntry = async (event) => {
@@ -672,6 +702,8 @@ export default function Dashboard() {
       description: editingEntry.description.trim(),
       category: editingEntry.category.trim() || (editingEntry.direction === "income" ? "Receita" : "Outros"),
       occurred_at: new Date(`${editingEntry.date}T12:00:00`).toISOString(),
+      status: editingEntry.status,
+      pending: editingEntry.status === "pending",
       updated_at: new Date().toISOString()
     }).eq("id", editingEntry.id);
     setEditEntrySaving(false);
@@ -682,8 +714,10 @@ export default function Dashboard() {
   };
 
   const deleteEntry = async (entry) => {
-    if (!window.confirm(`Excluir “${entry.description}”? Essa ação não pode ser desfeita.`)) return;
-    const { error } = await supabase.from("transactions").delete().eq("id", entry.id);
+    const isTransfer = entry.movement_type === "transfer" && entry.transfer_group_id;
+    if (!window.confirm(isTransfer ? "Excluir os dois lados desta transferência?" : `Excluir “${entry.description}”? Essa ação não pode ser desfeita.`)) return;
+    const query = supabase.from("transactions").delete();
+    const { error } = isTransfer ? await query.eq("transfer_group_id", entry.transfer_group_id) : await query.eq("id", entry.id);
     if (error) { setNotice("Não foi possível excluir essa movimentação."); return; }
     setDataVersion((version) => version + 1);
     setNotice("Movimentação excluída.");
@@ -799,6 +833,9 @@ export default function Dashboard() {
       account_label: accountForm.label.trim(),
       account_type: accountForm.type,
       current_balance: currentBalance,
+      credit_limit: accountForm.type === "credit" ? parseBrazilianNumber(accountForm.credit_limit) : null,
+      statement_closing_day: accountForm.type === "credit" ? Number(accountForm.closing_day || 1) : null,
+      statement_due_day: accountForm.type === "credit" ? Number(accountForm.due_day || 10) : null,
       balance_updated_at: new Date().toISOString(),
       connection_status: "manual",
       updated_at: new Date().toISOString()
@@ -810,7 +847,21 @@ export default function Dashboard() {
     setAccountSaving(false);
     if (error) { setNotice("Não foi possível salvar essa conta."); return; }
     const wasEditing = Boolean(editingAccountId);
-    setAccountForm({ institution: "", label: "", type: "checking", balance: "" });
+    if (wasEditing) {
+      const previousAccount = liveData.accounts.find((account) => account.id === editingAccountId);
+      const previousBalance = previousAccount
+        ? calculateBalances({ accounts: [previousAccount], transactions: liveData.transactions }).total
+        : currentBalance;
+      await supabase.from("account_reconciliations").insert({
+        user_id: userData.user?.id,
+        account_id: editingAccountId,
+        previous_balance: previousBalance,
+        informed_balance: currentBalance,
+        difference: currentBalance - previousBalance,
+        note: "Saldo informado manualmente pelo usuário"
+      });
+    }
+    setAccountForm({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
     setEditingAccountId(null);
     setAccountFormOpen(false);
     setDataVersion((version) => version + 1);
@@ -822,7 +873,10 @@ export default function Dashboard() {
       institution: account.institution_name,
       label: account.account_label,
       type: account.account_type,
-      balance: String(account.current_balance || 0)
+      balance: String(calculateBalances({ accounts: [account], transactions: liveData.transactions }).total),
+      credit_limit: String(account.credit_limit || ""),
+      closing_day: String(account.statement_closing_day || ""),
+      due_day: String(account.statement_due_day || "")
     });
     setEditingAccountId(account.id);
     setAccountFormOpen(true);
@@ -1093,13 +1147,21 @@ export default function Dashboard() {
   }
 
   const now = new Date();
-  const monthEntries = liveData.transactions.filter((entry) => {
+  const effectiveTransactions = liveData.transactions.filter((entry) =>
+    entry.status !== "cancelled" && entry.status !== "pending" && !entry.pending
+  );
+  const cashFlowTransactions = effectiveTransactions.filter((entry) => entry.movement_type !== "transfer");
+  const monthEntries = cashFlowTransactions.filter((entry) => {
     const date = new Date(entry.occurred_at);
     return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
   });
   const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
   const { accountsBalance, unassignedBalance, total: balance } = calculateBalances(liveData);
+  const calculatedAccountBalance = (account) => calculateBalances({ accounts: [account], transactions: liveData.transactions }).total;
+  const calculatedCardUsage = (account) => Math.max(0, effectiveTransactions
+    .filter((entry) => entry.account_id === account.id)
+    .reduce((sum, entry) => sum + (entry.direction === "expense" ? Number(entry.amount) : -Number(entry.amount)), 0));
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
     id: entry.id,
     raw: entry,
@@ -1143,7 +1205,7 @@ export default function Dashboard() {
   const simulatedRemaining = simulatedScenario.projectedBalance;
   const monthlyChartData = Array.from({ length: 6 }, (_, offset) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
-    const entries = liveData.transactions.filter((entry) => {
+    const entries = cashFlowTransactions.filter((entry) => {
       const occurred = new Date(entry.occurred_at);
       return occurred.getMonth() === date.getMonth() && occurred.getFullYear() === date.getFullYear();
     });
@@ -1164,7 +1226,7 @@ export default function Dashboard() {
     };
   }).filter((item, index) => index * 7 + 1 <= new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate());
   const chartData = period === "Este mês" ? weeklyChartData : monthlyChartData;
-  const reportExpenses = liveData.transactions.filter((entry) => entry.direction === "expense");
+  const reportExpenses = cashFlowTransactions.filter((entry) => entry.direction === "expense");
   const expenseTotal = reportExpenses.reduce((sum, entry) => sum + Number(entry.amount), 0);
   const categoryMap = reportExpenses.reduce((map, entry) => {
     const category = entry.category?.trim() || "Outros";
@@ -1178,7 +1240,7 @@ export default function Dashboard() {
   })).sort((a, b) => b.value - a.value);
   const monthlyReportData = Array.from({ length: 6 }, (_, offset) => {
     const date = new Date(now.getFullYear(), now.getMonth() - 5 + offset, 1);
-    const entries = liveData.transactions.filter((entry) => {
+    const entries = cashFlowTransactions.filter((entry) => {
       const occurred = new Date(entry.occurred_at);
       return occurred.getMonth() === date.getMonth() && occurred.getFullYear() === date.getFullYear();
     });
@@ -1238,6 +1300,7 @@ export default function Dashboard() {
         <label>Categoria<input value={manualEntry.category} onChange={e=>setManualEntry({...manualEntry,category:e.target.value})} placeholder={manualEntry.direction === "income" ? "Ex.: Trabalho" : "Ex.: Alimentação"}/></label>
         <label>Conta<select value={manualEntry.account_id} onChange={e=>setManualEntry({...manualEntry,account_id:e.target.value})}><option value="">Sem conta</option>{liveData.accounts.map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label>
         <label>Data<input type="date" value={manualEntry.date} onChange={e=>setManualEntry({...manualEntry,date:e.target.value})}/></label>
+        <label>Situação<select value={manualEntry.status} onChange={e=>setManualEntry({...manualEntry,status:e.target.value})}><option value="settled">Pago/recebido</option><option value="pending">Pendente</option></select></label>
         <button className="quick-entry-submit" disabled={manualEntrySaving}>{manualEntrySaving ? "Salvando..." : manualEntry.direction === "income" ? "Adicionar recebimento" : "Adicionar gasto"}</button>
       </div>
     </form>
@@ -1359,21 +1422,26 @@ export default function Dashboard() {
         </div>}
         </> : <section className="section-page">
           {active === "Contas" && <>
-            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Consulte seus saldos e abra o formulário somente quando precisar cadastrar ou corrigir uma conta.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.accounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
+            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Consulte seus saldos e abra o formulário somente quando precisar cadastrar ou corrigir uma conta.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.accounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
             {accountFormOpen && <form className="panel account-form" onSubmit={saveAccount}>
               <div className="panel-head"><div><h3>{editingAccountId ? "Reconciliar conta" : "Adicionar conta"}</h3><p>O saldo informado vira o ponto de partida; novos lançamentos atualizam o valor automaticamente.</p></div><Landmark size={21}/></div>
               <div className="account-form-fields">
                 <label>Instituição<input value={accountForm.institution} onChange={(event)=>setAccountForm({...accountForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
                 <label>Nome da conta<input value={accountForm.label} onChange={(event)=>setAccountForm({...accountForm,label:event.target.value})} placeholder="Ex.: Conta principal"/></label>
                 <label>Tipo<select value={accountForm.type} onChange={(event)=>setAccountForm({...accountForm,type:event.target.value})}><option value="checking">Conta corrente</option><option value="savings">Poupança</option><option value="wallet">Carteira</option><option value="investment">Investimento</option><option value="credit">Cartão</option></select></label>
-                <label>Saldo atual (R$)<input inputMode="decimal" value={accountForm.balance} onChange={(event)=>setAccountForm({...accountForm,balance:event.target.value})} placeholder="0,00"/></label>
+                {accountForm.type === "credit" ? <>
+                  <label>Limite do cartão<input inputMode="decimal" value={accountForm.credit_limit} onChange={(event)=>setAccountForm({...accountForm,credit_limit:event.target.value})} placeholder="0,00"/></label>
+                  <label>Dia do fechamento<input type="number" min="1" max="31" value={accountForm.closing_day} onChange={(event)=>setAccountForm({...accountForm,closing_day:event.target.value})} placeholder="3"/></label>
+                  <label>Dia do vencimento<input type="number" min="1" max="31" value={accountForm.due_day} onChange={(event)=>setAccountForm({...accountForm,due_day:event.target.value})} placeholder="10"/></label>
+                </> : <label>Saldo atual (R$)<input inputMode="decimal" value={accountForm.balance} onChange={(event)=>setAccountForm({...accountForm,balance:event.target.value})} placeholder="0,00"/> </label>}
                 <button className="auth-submit import-button" disabled={accountSaving}>{accountSaving ? "Salvando..." : editingAccountId ? "Atualizar saldo" : "Criar conta"}</button>
-                <button type="button" className="secondary-form-button" onClick={()=>{setEditingAccountId(null);setAccountFormOpen(false);setAccountForm({institution:"",label:"",type:"checking",balance:""});}}>Cancelar</button>
+                <button type="button" className="secondary-form-button" onClick={()=>{setEditingAccountId(null);setAccountFormOpen(false);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});}}>Cancelar</button>
               </div>
             </form>}
             <div className="account-grid">
               {liveData.accounts.map(account => <article className="account-card" key={account.id}>
-                <span><Wallet size={20}/></span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{displayMoney(calculatedAccountBalance(account))}</strong>
+                <span>{account.account_type === "credit" ? <CreditCard size={20}/> : <Wallet size={20}/>}</span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{account.account_type === "credit" ? displayMoney(calculatedCardUsage(account)) : displayMoney(calculatedAccountBalance(account))}</strong>
+                {account.account_type === "credit" && <small>Fatura usada · limite {displayMoney(Number(account.credit_limit || 0))}</small>}
                 <em>{account.connection_status === "manual" ? "manual" : account.connection_status}</em>
                 <div className="account-actions"><button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
               </article>)}
@@ -1381,8 +1449,20 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Transações" && <>
-            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button></div></div>
+            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "transfer" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "transfer" ? null : "transfer")}><ArrowUpRight size={16}/>Transferir</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button></div></div>
             {transactionTool === "entry" && <div className="transaction-tool">{manualEntryPanel}</div>}
+            {transactionTool === "transfer" && <form className="panel transfer-panel transaction-tool" onSubmit={createTransfer}>
+              <div className="panel-head"><div><h3>Transferência entre contas</h3><p>Move o dinheiro sem contar como receita ou gasto.</p></div><ArrowUpRight size={21}/></div>
+              <div className="transfer-fields">
+                <label>Conta de origem<select value={transferForm.from} onChange={(event)=>setTransferForm({...transferForm,from:event.target.value})}><option value="">Selecione</option>{liveData.accounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label>
+                <label>Conta de destino<select value={transferForm.to} onChange={(event)=>setTransferForm({...transferForm,to:event.target.value})}><option value="">Selecione</option>{liveData.accounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label>
+                <label>Valor<input inputMode="decimal" value={transferForm.amount} onChange={(event)=>setTransferForm({...transferForm,amount:event.target.value})} placeholder="0,00"/></label>
+                <label>Descrição<input value={transferForm.description} onChange={(event)=>setTransferForm({...transferForm,description:event.target.value})}/></label>
+                <label>Data<input type="date" value={transferForm.date} onChange={(event)=>setTransferForm({...transferForm,date:event.target.value})}/></label>
+                <button className="auth-submit import-button" disabled={transferSaving || liveData.accounts.filter((account)=>account.account_type !== "credit").length < 2}>{transferSaving ? "Transferindo..." : "Registrar transferência"}</button>
+              </div>
+              {liveData.accounts.filter((account)=>account.account_type !== "credit").length < 2 && <small className="privacy-line">Cadastre pelo menos duas contas para transferir.</small>}
+            </form>}
             {transactionTool === "import" && <form className="panel import-panel transaction-tool" onSubmit={importBankStatement}>
               <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
               <div className="import-fields">
@@ -1404,7 +1484,7 @@ export default function Dashboard() {
               {filteredTransactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
                 const account = liveData.accounts.find((item)=>item.id === entry.account_id);
-                return <div className="transaction" key={entry.id}><span className="transaction-icon">{entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {account?.account_label || "Sem conta"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><span className="source-pill">{entry.source}</span><b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions"><button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button><button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
+                return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {account?.account_label || "Sem conta"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
               {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
             </div>
@@ -1609,6 +1689,7 @@ export default function Dashboard() {
             <label>Categoria<input value={editingEntry.category} onChange={e=>setEditingEntry({...editingEntry,category:e.target.value})}/></label>
             <label>Conta<select value={editingEntry.account_id} onChange={e=>setEditingEntry({...editingEntry,account_id:e.target.value})}><option value="">Sem conta</option>{liveData.accounts.map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label>
             <label>Data<input type="date" value={editingEntry.date} onChange={e=>setEditingEntry({...editingEntry,date:e.target.value})}/></label>
+            <label>Situação<select value={editingEntry.status} onChange={e=>setEditingEntry({...editingEntry,status:e.target.value})}><option value="settled">Pago/recebido</option><option value="pending">Pendente</option><option value="cancelled">Cancelado</option></select></label>
           </div>
           <button className="auth-submit" disabled={editEntrySaving}>{editEntrySaving ? "Salvando..." : "Salvar correção"}</button>
         </form>

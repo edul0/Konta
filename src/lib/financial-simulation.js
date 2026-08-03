@@ -1,6 +1,9 @@
 export function calculateBalances(data) {
-  const transactions = data?.transactions || [];
-  const accountsBalance = (data?.accounts || []).reduce((sum, account) => {
+  const transactions = (data?.transactions || []).filter((entry) =>
+    entry.status !== "cancelled" && entry.status !== "pending" && !entry.pending
+  );
+  const assetAccounts = (data?.accounts || []).filter((account) => account.account_type !== "credit");
+  const accountsBalance = assetAccounts.reduce((sum, account) => {
     const baseline = account.balance_updated_at ? new Date(account.balance_updated_at).getTime() : null;
     const movement = transactions.filter((entry) =>
       entry.account_id === account.id && (!baseline || new Date(entry.occurred_at).getTime() > baseline)
@@ -8,7 +11,7 @@ export function calculateBalances(data) {
       entrySum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
     return sum + Number(account.current_balance || 0) + movement;
   }, 0);
-  const unassignedBalance = transactions.filter((entry) => !entry.account_id).reduce((sum, entry) =>
+  const unassignedBalance = transactions.filter((entry) => !entry.account_id && entry.movement_type !== "transfer").reduce((sum, entry) =>
     sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
   return { accountsBalance, unassignedBalance, total: accountsBalance + unassignedBalance };
 }
