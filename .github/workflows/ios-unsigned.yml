@@ -1,0 +1,79 @@
+name: Gerar IPA da Konta
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  build-ios:
+    name: Compilar IPA sem assinatura
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+      - name: Baixar o projeto
+        uses: actions/checkout@v4
+
+      - name: Preparar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Instalar dependências
+        run: npm ci
+
+      - name: Compilar interface e sincronizar iOS
+        run: |
+          npm run build
+          npx cap sync ios
+
+      - name: Compilar aplicativo para iPhone
+        run: |
+          xcodebuild \
+            -project ios/App/App.xcodeproj \
+            -scheme App \
+            -configuration Debug \
+            -sdk iphoneos \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath ios/App/build \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO \
+            CODE_SIGN_IDENTITY='' \
+            clean build
+
+      - name: Criar IPA para assinatura no Sideloadly
+        run: |
+          mkdir -p ios-output/Payload
+          cp -R ios/App/build/Build/Products/Debug-iphoneos/App.app ios-output/Payload/Konta.app
+          cd ios-output
+          ditto -c -k --sequesterRsrc --keepParent Payload Konta-ios-unsigned.ipa
+          shasum -a 256 Konta-ios-unsigned.ipa > Konta-ios-unsigned.sha256
+
+      - name: Guardar artefato do workflow
+        uses: actions/upload-artifact@v4
+        with:
+          name: Konta-iOS-sem-assinatura
+          path: |
+            ios-output/Konta-ios-unsigned.ipa
+            ios-output/Konta-ios-unsigned.sha256
+          retention-days: 30
+
+      - name: Publicar pré-lançamento no GitHub
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: v1.0.0-ios-beta.1
+        run: |
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" ios-output/Konta-ios-unsigned.ipa ios-output/Konta-ios-unsigned.sha256 --clobber
+          else
+            gh release create "$TAG" \
+              ios-output/Konta-ios-unsigned.ipa \
+              ios-output/Konta-ios-unsigned.sha256 \
+              --target "$GITHUB_SHA" \
+              --prerelease \
+              --title 'Konta iOS 1.0 — Beta 1' \
+              --notes 'IPA sem assinatura para instalação gratuita com Sideloadly. Use seu próprio Apple ID. Contas gratuitas exigem renovação a cada 7 dias.'
+          fi
