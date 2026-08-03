@@ -81,6 +81,37 @@ function importedTransactionCategory(description, signed) {
   return "Importado";
 }
 
+function prepareImportedTransactions(rows, accountId, fileType, institution, accountLabel) {
+  const occurrences = new Map();
+  return rows.map((row) => {
+    const direction = row.signed > 0 ? "income" : "expense";
+    const amountInCents = Math.round(Math.abs(row.signed) * 100);
+    const normalizedDescription = String(row.description || "")
+      .trim().toLocaleLowerCase("pt-BR").replace(/\s+/g, " ").replaceAll("|", " ").slice(0, 240);
+    const dedupeSignature = `${row.date.slice(0, 10)}|${direction}|${amountInCents}|${normalizedDescription}`;
+    const hasStableOfxId = fileType === "ofx" && row.ref && !/^ofx-\d+$/.test(row.ref);
+    const identityBase = hasStableOfxId
+      ? `ofx|${String(row.ref).trim().replaceAll("|", " ").slice(0, 180)}`
+      : dedupeSignature;
+    const duplicateOrdinal = (occurrences.get(identityBase) || 0) + 1;
+    occurrences.set(identityBase, duplicateOrdinal);
+    return {
+      direction,
+      amount: Math.abs(row.signed),
+      description: row.description.slice(0, 240),
+      category: importedTransactionCategory(row.description, row.signed),
+      occurred_at: row.date,
+      external_ref: `bank:v2:${accountId}|${identityBase}|${duplicateOrdinal}`,
+      duplicate_ordinal: duplicateOrdinal,
+      metadata: {
+        registered_via: "bank_import", institution, account_label: accountLabel,
+        file_type: fileType, import_key_version: 2,
+        ...(hasStableOfxId ? { bank_transaction_id: String(row.ref).slice(0, 180) } : {})
+      }
+    };
+  });
+}
+
 function monthlyDate(firstDate, offset) {
   const [year, month, day] = firstDate.split("-").map(Number);
   const lastDay = new Date(year, month + offset, 0).getDate();
@@ -1068,17 +1099,20 @@ export default function Dashboard() {
         if (created.error) throw created.error;
         account = created.data;
       }
-      const payload = rows.map((row) => ({
-        user_id: user.id, account_id: account.id, direction: row.signed > 0 ? "income" : "expense",
-        amount: Math.abs(row.signed), description: row.description.slice(0, 240), category: importedTransactionCategory(row.description, row.signed),
-        occurred_at: row.date, pending: false, source: "manual", external_ref: `import:${fingerprint}:${row.ref}`,
-        metadata: { registered_via: "bank_import", institution: importForm.institution.trim(), account_label: importForm.account.trim(), file_type: extension }
-      }));
-      const inserted = await supabase.from("transactions").insert(payload);
-      if (inserted.error) throw inserted.error;
+      const payload = prepareImportedTransactions(
+        rows, account.id, extension, importForm.institution.trim(), importForm.account.trim()
+      );
+      const imported = await supabase.rpc("import_bank_transactions_without_duplicates", {
+        p_account_id: account.id,
+        p_transactions: payload
+      });
+      if (imported.error) throw imported.error;
+      const importResult = Array.isArray(imported.data) ? imported.data[0] : imported.data;
+      const importedRows = Number(importResult?.imported_rows || 0);
+      const skippedRows = Number(importResult?.skipped_rows || 0);
       const registered = await supabase.from("bank_imports").insert({
         user_id: user.id, account_id: account.id, file_type: extension, file_fingerprint: fingerprint,
-        imported_rows: payload.length, skipped_rows: 0
+        imported_rows: importedRows, skipped_rows: skippedRows
       });
       if (registered.error) throw registered.error;
       const organized = await supabase.rpc("organize_imported_bank_transfers");
@@ -1086,7 +1120,7 @@ export default function Dashboard() {
       setImportForm({ institution: "", account: "", file: null });
       setTransactionTool(null);
       setDataVersion((version) => version + 1);
-      setNotice(`${payload.length} movimentações importadas${organizedPairs ? ` e ${organizedPairs} transferências entre contas foram organizadas` : ""}. O arquivo original não foi armazenado.`);
+      setNotice(`${importedRows} movimentações importadas${skippedRows ? ` e ${skippedRows} duplicadas ignoradas` : ""}${organizedPairs ? `; ${organizedPairs} transferências entre contas foram organizadas` : ""}. O arquivo original não foi armazenado.`);
     } catch (error) {
       setNotice(error?.message || "Não foi possível importar o extrato.");
     } finally { setImporting(false); }
@@ -1384,13 +1418,29 @@ export default function Dashboard() {
   const committedThisMonth = monthlyRecurringTotal + monthlyPendingInstallments;
   const safeToSpend = Math.max(0, Number(incomeProfile?.net_salary || income) - expenses - committedThisMonth);
   const budgetHealth = !budgetRows.length ? null : Math.max(0, Math.min(100, Math.round(100 - budgetRows.reduce((score, item) => score + Math.max(0, item.percentage - 100), 0) / budgetRows.length)));
-  const filteredTransactions = liveData.transactions.filter((entry) => {
+  const matchedTransactions = liveData.transactions.filter((entry) => {
     const matchesDirection = transactionDirection === "all" || entry.direction === transactionDirection;
     const query = transactionSearch.trim().toLocaleLowerCase("pt-BR");
     const account = liveData.accounts.find((item) => item.id === entry.account_id);
     const matchesSearch = !query || `${entry.description} ${entry.category || ""} ${account?.institution_name || ""} ${account?.account_label || ""}`.toLocaleLowerCase("pt-BR").includes(query);
     return matchesDirection && matchesSearch;
   });
+  const displayedTransferGroups = new Set();
+  const filteredTransactions = matchedTransactions.reduce((visible, entry) => {
+    if (entry.movement_type !== "transfer" || !entry.transfer_group_id) {
+      visible.push(entry);
+      return visible;
+    }
+    if (displayedTransferGroups.has(entry.transfer_group_id)) return visible;
+    displayedTransferGroups.add(entry.transfer_group_id);
+    const pair = liveData.transactions.find((item) =>
+      item.transfer_group_id === entry.transfer_group_id && item.id !== entry.id
+    );
+    const source = [entry, pair].find((item) => item?.direction === "expense") || entry;
+    const destination = [entry, pair].find((item) => item?.direction === "income") || pair;
+    visible.push({ ...entry, _transferSource: source, _transferDestination: destination });
+    return visible;
+  }, []);
   const financialAlerts = buildFinancialAlerts(liveData);
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
@@ -1599,9 +1649,14 @@ export default function Dashboard() {
             </div>
             <div className="panel transactions transaction-list">
               {filteredTransactions.map(entry => {
-                const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
+                const value = entry.movement_type === "transfer" ? Number(entry.amount) : entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
                 const account = liveData.accounts.find((item)=>item.id === entry.account_id);
-                return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {account ? `${account.institution_name} / ${account.account_label}` : "Sem conta"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
+                const sourceAccount = liveData.accounts.find((item)=>item.id === entry._transferSource?.account_id);
+                const destinationAccount = liveData.accounts.find((item)=>item.id === entry._transferDestination?.account_id);
+                const accountDescription = entry.movement_type === "transfer" && sourceAccount && destinationAccount
+                  ? `${sourceAccount.institution_name} / ${sourceAccount.account_label} → ${destinationAccount.institution_name} / ${destinationAccount.account_label}`
+                  : account ? `${account.institution_name} / ${account.account_label}` : "Sem conta";
+                return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.movement_type === "transfer" ? "Transferência entre suas contas" : entry.description}</b><small>{entry.category || "Outros"} · {accountDescription} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={entry.movement_type !== "transfer" && value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
               {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
             </div>
