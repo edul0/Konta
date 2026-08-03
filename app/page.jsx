@@ -182,6 +182,9 @@ export default function Dashboard() {
   const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
   const [notificationCenter, setNotificationCenter] = useState(false);
+  const [clearDataModal, setClearDataModal] = useState(false);
+  const [clearDataConfirmation, setClearDataConfirmation] = useState("");
+  const [clearDataSaving, setClearDataSaving] = useState(false);
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
@@ -939,6 +942,28 @@ export default function Dashboard() {
     setProfileName("");
   };
 
+  const clearFinancialData = async (event) => {
+    event.preventDefault();
+    if (clearDataConfirmation !== "LIMPAR") {
+      setNotice("Digite LIMPAR exatamente como aparece para confirmar.");
+      return;
+    }
+    if (!window.confirm("Esta limpeza é permanente. Deseja realmente apagar todos os seus dados financeiros?")) return;
+    setClearDataSaving(true);
+    const { data, error } = await supabase.rpc("clear_user_financial_data", { p_confirmation: clearDataConfirmation });
+    setClearDataSaving(false);
+    if (error) { setNotice("Não foi possível limpar os dados. Nada foi removido parcialmente."); return; }
+    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
+    setIncomeProfile(null);
+    setIncomeForm({ employment_type: "clt", gross_salary: "", net_salary: "", payday: 5, workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "", return_fare: "", meal_benefit_daily: "", food_benefit_monthly: "", other_benefits_monthly: "" });
+    setMessages([{ from: "ai", text: "Seus dados financeiros foram limpos. Quando quiser, posso ajudar você a começar um novo controle." }]);
+    setClearDataConfirmation("");
+    setClearDataModal(false);
+    setActive("Início");
+    setDataVersion((version) => version + 1);
+    setNotice(`${Number(data || 0)} registros financeiros foram removidos. Seu login e perfil continuam ativos.`);
+  };
+
   const importBankStatement = async (event) => {
     event.preventDefault();
     if (!importForm.file || !importForm.institution.trim() || !importForm.account.trim()) {
@@ -1655,6 +1680,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={logout}>Sair da conta</button></div></article>
+            <article className="panel settings-card danger-settings"><Trash2 size={24}/><div><h3>Limpar dados financeiros</h3><p>Apaga contas, movimentações, parcelas, metas, orçamentos, renda, importações e histórico da IA. Seu login e nome são preservados.</p><button onClick={()=>{setClearDataConfirmation("");setClearDataModal(true);}}>Iniciar limpeza</button></div></article>
           </div>}
         </section>}
       </section>
@@ -1676,6 +1702,20 @@ export default function Dashboard() {
           </div>
           {Capacitor.isNativePlatform() && <button className="auth-submit" onClick={enableNotifications}>{notificationPermission === "granted" ? "Atualizar notificações do aparelho" : "Ativar notificações no aparelho"}</button>}
         </section>
+      </div>}
+
+      {clearDataModal && <div className="modal-overlay" onClick={()=>!clearDataSaving && setClearDataModal(false)}>
+        <form className="connect-modal clear-data-modal" onSubmit={clearFinancialData} onClick={(event)=>event.stopPropagation()}>
+          <button type="button" className="modal-close" disabled={clearDataSaving} onClick={()=>setClearDataModal(false)} aria-label="Fechar limpeza"><X size={18}/></button>
+          <div className="modal-icon danger"><Trash2 size={22}/></div>
+          <p className="eyebrow">ZONA DE PERIGO</p>
+          <h2>Limpar meus dados?</h2>
+          <p className="modal-copy">Esta ação apaga permanentemente todos os registros financeiros e conversas da Konta. Seu login e perfil não serão excluídos.</p>
+          <ul className="clear-data-list"><li>Contas e movimentações</li><li>Parcelas, assinaturas e metas</li><li>Orçamentos, renda e importações</li><li>Histórico de conversas com a IA</li></ul>
+          <label>Digite <b>LIMPAR</b> para confirmar<input value={clearDataConfirmation} onChange={(event)=>setClearDataConfirmation(event.target.value)} autoComplete="off" placeholder="LIMPAR"/></label>
+          <button className="danger-submit" disabled={clearDataSaving || clearDataConfirmation !== "LIMPAR"}>{clearDataSaving ? "Limpando com segurança..." : "Apagar dados permanentemente"}</button>
+          <button type="button" className="secondary-form-button" disabled={clearDataSaving} onClick={()=>setClearDataModal(false)}>Cancelar</button>
+        </form>
       </div>}
 
       {editingEntry && <div className="modal-overlay" onClick={()=>setEditingEntry(null)}>
