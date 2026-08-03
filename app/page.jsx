@@ -131,7 +131,7 @@ export default function Dashboard() {
   const [messages, setMessages] = useState([
     { from: "ai", text: "Olá! Posso registrar receitas e despesas ou responder perguntas usando somente os dados reais da sua conta." }
   ]);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [incomeProfile, setIncomeProfile] = useState(null);
@@ -150,6 +150,10 @@ export default function Dashboard() {
   const [recurringSaving, setRecurringSaving] = useState(false);
   const [recurringForm, setRecurringForm] = useState({ title: "", category: "Assinatura", amount: "", dueDay: "" });
   const [simulation, setSimulation] = useState({ amount: "", installments: 1 });
+  const [budgetSaving, setBudgetSaving] = useState(false);
+  const [budgetForm, setBudgetForm] = useState({ category: "Alimentação", limit: "" });
+  const [transactionSearch, setTransactionSearch] = useState("");
+  const [transactionDirection, setTransactionDirection] = useState("all");
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
@@ -313,7 +317,10 @@ export default function Dashboard() {
     let mounted = true;
     const loadFinancialData = async () => {
       setDataLoading(true);
-      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult] = await Promise.all([
+      const monthStart = new Date();
+      monthStart.setDate(1);
+      const budgetMonth = monthStart.toISOString().slice(0, 10);
+      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
@@ -322,7 +329,8 @@ export default function Dashboard() {
         supabase.from("bank_imports").select("*").order("imported_at", { ascending: false }).limit(10),
         supabase.from("installment_plans").select("*").order("created_at", { ascending: false }),
         supabase.from("installments").select("*").order("due_date"),
-        supabase.from("profiles").select("*").maybeSingle()
+        supabase.from("profiles").select("*").maybeSingle(),
+        supabase.from("monthly_budgets").select("*").eq("month", budgetMonth).order("category")
       ]);
       const incomeData = income.data;
       const today = new Date();
@@ -363,7 +371,8 @@ export default function Dashboard() {
           obligations: obligations.data || [],
           imports: imports.data || [],
           plans: plans.data || [],
-          installments: installments.data || []
+          installments: installments.data || [],
+          budgets: budgets.data || []
         });
         setIncomeProfile(income.data || null);
         setProfile(profileResult.data || null);
@@ -397,6 +406,7 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "installment_plans" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "installments" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "monthly_budgets" }, loadFinancialData)
       .subscribe();
     return () => { mounted = false; supabase.removeChannel(realtime); };
   }, [authenticated, dataVersion]);
@@ -616,6 +626,40 @@ export default function Dashboard() {
     setRecurringForm({ title: "", category: "Assinatura", amount: "", dueDay: "" });
     setDataVersion((version) => version + 1);
     setNotice("Gasto mensal salvo e incluído nas simulações.");
+  };
+
+  const saveBudget = async (event) => {
+    event.preventDefault();
+    const category = budgetForm.category.trim();
+    const limitAmount = parseBrazilianNumber(budgetForm.limit);
+    if (!category || limitAmount <= 0) {
+      setNotice("Informe uma categoria e um limite maior que zero.");
+      return;
+    }
+    setBudgetSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const month = new Date();
+    month.setDate(1);
+    const { error } = await supabase.from("monthly_budgets").upsert({
+      user_id: userData.user?.id,
+      month: month.toISOString().slice(0, 10),
+      category,
+      limit_amount: limitAmount,
+      updated_at: new Date().toISOString()
+    }, { onConflict: "user_id,month,category" });
+    setBudgetSaving(false);
+    if (error) { setNotice("Não foi possível salvar esse limite."); return; }
+    setBudgetForm({ category: "Alimentação", limit: "" });
+    setDataVersion((version) => version + 1);
+    setNotice("Limite mensal atualizado.");
+  };
+
+  const deleteBudget = async (budget) => {
+    if (!window.confirm(`Remover o limite de ${budget.category}?`)) return;
+    const { error } = await supabase.from("monthly_budgets").delete().eq("id", budget.id);
+    if (error) { setNotice("Não foi possível remover esse limite."); return; }
+    setDataVersion((version) => version + 1);
+    setNotice("Limite removido.");
   };
 
   const saveUserProfile = async () => {
@@ -942,6 +986,30 @@ export default function Dashboard() {
   });
   const topExpenses = [...reportExpenses].sort((a, b) => Number(b.amount) - Number(a.amount)).slice(0, 6);
   const averageExpense = reportExpenses.length ? expenseTotal / reportExpenses.length : 0;
+  const monthExpenseByCategory = monthEntries.filter((entry) => entry.direction === "expense").reduce((map, entry) => {
+    const category = entry.category?.trim() || "Outros";
+    map[category.toLocaleLowerCase("pt-BR")] = (map[category.toLocaleLowerCase("pt-BR")] || 0) + Number(entry.amount);
+    return map;
+  }, {});
+  const budgetRows = liveData.budgets.map((budget) => {
+    const spent = monthExpenseByCategory[budget.category.toLocaleLowerCase("pt-BR")] || 0;
+    const limit = Number(budget.limit_amount);
+    return { ...budget, spent, limit, remaining: limit - spent, percentage: limit > 0 ? Math.round(spent / limit * 100) : 0 };
+  });
+  const budgetLimitTotal = budgetRows.reduce((sum, item) => sum + item.limit, 0);
+  const budgetSpentTotal = budgetRows.reduce((sum, item) => sum + item.spent, 0);
+  const budgetRemainingTotal = budgetLimitTotal - budgetSpentTotal;
+  const elapsedMonthRatio = now.getDate() / new Date(now.getFullYear(), now.getMonth() + 1, 0).getDate();
+  const projectedExpense = elapsedMonthRatio > 0 ? expenses / elapsedMonthRatio : expenses;
+  const committedThisMonth = monthlyRecurringTotal + monthlyPendingInstallments;
+  const safeToSpend = Math.max(0, Number(incomeProfile?.net_salary || income) - expenses - committedThisMonth);
+  const budgetHealth = !budgetRows.length ? null : Math.max(0, Math.min(100, Math.round(100 - budgetRows.reduce((score, item) => score + Math.max(0, item.percentage - 100), 0) / budgetRows.length)));
+  const filteredTransactions = liveData.transactions.filter((entry) => {
+    const matchesDirection = transactionDirection === "all" || entry.direction === transactionDirection;
+    const query = transactionSearch.trim().toLocaleLowerCase("pt-BR");
+    const matchesSearch = !query || `${entry.description} ${entry.category || ""}`.toLocaleLowerCase("pt-BR").includes(query);
+    return matchesDirection && matchesSearch;
+  });
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   const manualEntryPanel = (
@@ -976,7 +1044,7 @@ export default function Dashboard() {
         <nav>
           {[
             ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
-            ["Planejamento", Target], ["Relatórios", LayoutGrid], ["Renda", CircleDollarSign]
+            ["Planejamento", Target], ["Orçamento", PiggyBank], ["Relatórios", LayoutGrid], ["Renda", CircleDollarSign]
           ].map(([label, Icon]) => (
             <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
               <Icon size={19}/><span>{label}</span>
@@ -1097,6 +1165,13 @@ export default function Dashboard() {
           {active === "Transações" && <>
             <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Entradas e saídas consolidadas de todas as contas.</p></div><span className="result-count">{liveData.transactions.length} registros</span></div>
             {manualEntryPanel}
+            <div className="transaction-filters panel">
+              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
+              <div role="group" aria-label="Filtrar transações">
+                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
+              </div>
+              <span>{filteredTransactions.length} encontrados</span>
+            </div>
             <form className="panel import-panel" onSubmit={importBankStatement}>
               <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
               <div className="import-fields">
@@ -1108,13 +1183,39 @@ export default function Dashboard() {
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
             </form>
             <div className="panel transactions transaction-list">
-              {liveData.transactions.map(entry => {
+              {filteredTransactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
                 return <div className="transaction" key={entry.id}><span className="transaction-icon">{entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><span className="source-pill">{entry.source}</span><b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions"><button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button><button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
-              {!dataLoading && liveData.transactions.length === 0 && <div className="empty-state">Nenhuma transação sincronizada.</div>}
+              {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
             </div>
           </>}
+          {active === "Orçamento" && <div className="budget-page">
+            <div className="section-toolbar"><div><h2>Orçamento do mês</h2><p>Defina limites por categoria e descubra quanto ainda pode gastar sem comprometer o mês.</p></div><span className="result-count">{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span></div>
+            <div className="budget-summary-grid">
+              <article className="budget-summary primary"><small>Livre para gastar</small><strong>{displayMoney(safeToSpend)}</strong><span>Após gastos, assinaturas e parcelas pendentes</span></article>
+              <article className="budget-summary"><small>Limites definidos</small><strong>{displayMoney(budgetLimitTotal)}</strong><span>{budgetRows.length} categorias acompanhadas</span></article>
+              <article className="budget-summary"><small>Consumido dos limites</small><strong>{budgetLimitTotal ? Math.round(budgetSpentTotal / budgetLimitTotal * 100) : 0}%</strong><span>{displayMoney(budgetSpentTotal)} utilizados</span></article>
+              <article className="budget-summary"><small>Projeção de gastos</small><strong>{displayMoney(projectedExpense)}</strong><span>Ritmo atual até o fim do mês</span></article>
+            </div>
+            <form className="panel budget-form" onSubmit={saveBudget}>
+              <div className="panel-head"><div><h3>Novo limite mensal</h3><p>Se a categoria já existir, o valor será atualizado.</p></div><PiggyBank size={21}/></div>
+              <div className="budget-form-fields">
+                <label>Categoria<input list="budget-categories" value={budgetForm.category} onChange={(event)=>setBudgetForm({...budgetForm,category:event.target.value})}/><datalist id="budget-categories"><option value="Alimentação"/><option value="Transporte"/><option value="Moradia"/><option value="Saúde"/><option value="Lazer"/><option value="Assinatura"/><option value="Eletrônicos"/><option value="Boletos"/><option value="Outros"/></datalist></label>
+                <label>Limite do mês (R$)<input inputMode="decimal" value={budgetForm.limit} onChange={(event)=>setBudgetForm({...budgetForm,limit:event.target.value})} placeholder="0,00"/></label>
+                <button className="auth-submit import-button" disabled={budgetSaving}>{budgetSaving ? "Salvando..." : "Definir limite"}</button>
+              </div>
+            </form>
+            <section className="panel budget-control">
+              <div className="panel-head"><div><h3>Controle por categoria</h3><p>Comparação entre gasto real e limite planejado.</p></div>{budgetHealth !== null && <span className={`budget-health ${budgetHealth < 70 ? "warning" : ""}`}>Saúde {budgetHealth}/100</span>}</div>
+              <div className="budget-list">{budgetRows.map((item)=><article className="budget-row" key={item.id}>
+                <div className="budget-row-title"><span>{item.category.slice(0,1).toUpperCase()}</span><div><b>{item.category}</b><small>{displayMoney(item.spent)} de {displayMoney(item.limit)}</small></div><strong className={item.remaining < 0 ? "negative" : ""}>{item.remaining < 0 ? `${displayMoney(Math.abs(item.remaining))} acima` : `${displayMoney(item.remaining)} livres`}</strong><button onClick={()=>deleteBudget(item)} aria-label={`Remover limite de ${item.category}`}><Trash2 size={14}/></button></div>
+                <div className="budget-progress"><i className={item.percentage >= 100 ? "danger" : item.percentage >= 80 ? "warning" : ""} style={{width:`${Math.min(100,item.percentage)}%`}}/></div>
+                <small>{item.percentage}% utilizado</small>
+              </article>)}</div>
+              {!budgetRows.length && <div className="empty-state">Crie seu primeiro limite para começar a controlar o mês.</div>}
+            </section>
+          </div>}
           {active === "Relatórios" && <div className="reports-page">
             <div className="section-toolbar"><div><h2>Relatórios financeiros</h2><p>Entenda para onde seu dinheiro está indo com base nas movimentações reais.</p></div><span className="result-count">{reportExpenses.length} gastos analisados</span></div>
             <div className="report-summary-grid">
