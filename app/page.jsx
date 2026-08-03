@@ -170,7 +170,9 @@ export default function Dashboard() {
   const [budgetForm, setBudgetForm] = useState({ category: "Alimentação", limit: "" });
   const [transactionSearch, setTransactionSearch] = useState("");
   const [transactionDirection, setTransactionDirection] = useState("all");
+  const [transactionTool, setTransactionTool] = useState(null);
   const [accountSaving, setAccountSaving] = useState(false);
+  const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState(null);
   const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
@@ -178,6 +180,7 @@ export default function Dashboard() {
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
+  const [budgetFormOpen, setBudgetFormOpen] = useState(false);
   const [incomeForm, setIncomeForm] = useState({
     employment_type: "clt", gross_salary: "", net_salary: "", payday: 5,
     workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "",
@@ -639,6 +642,7 @@ export default function Dashboard() {
     }
     const wasIncome = manualEntry.direction === "income";
     setManualEntry({ direction: manualEntry.direction, amount: "", description: "", category: "", account_id: manualEntry.account_id, date: new Date().toISOString().slice(0, 10) });
+    setTransactionTool(null);
     setDataVersion((version) => version + 1);
     setNotice(`${wasIncome ? "Recebimento" : "Gasto"} registrado com sucesso.`);
   };
@@ -767,6 +771,7 @@ export default function Dashboard() {
     setBudgetSaving(false);
     if (error) { setNotice("Não foi possível salvar esse limite."); return; }
     setBudgetForm({ category: "Alimentação", limit: "" });
+    setBudgetFormOpen(false);
     setDataVersion((version) => version + 1);
     setNotice("Limite mensal atualizado.");
   };
@@ -807,6 +812,7 @@ export default function Dashboard() {
     const wasEditing = Boolean(editingAccountId);
     setAccountForm({ institution: "", label: "", type: "checking", balance: "" });
     setEditingAccountId(null);
+    setAccountFormOpen(false);
     setDataVersion((version) => version + 1);
     setNotice(wasEditing ? "Conta reconciliada com o saldo informado." : "Conta criada com sucesso.");
   };
@@ -819,6 +825,7 @@ export default function Dashboard() {
       balance: String(account.current_balance || 0)
     });
     setEditingAccountId(account.id);
+    setAccountFormOpen(true);
   };
 
   const deleteAccount = async (account) => {
@@ -921,6 +928,7 @@ export default function Dashboard() {
       });
       if (registered.error) throw registered.error;
       setImportForm({ institution: "", account: "", file: null });
+      setTransactionTool(null);
       setDataVersion((version) => version + 1);
       setNotice(`${payload.length} movimentações importadas. O arquivo original não foi armazenado.`);
     } catch (error) {
@@ -1345,14 +1353,14 @@ export default function Dashboard() {
 
         {insightVisible && <div className="insight">
           <div className="insight-icon"><Bot size={22}/></div>
-          <div><span>NEXO IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
+          <div><span>KONTA IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
           <button onClick={() => setChat(true)}>Ver sugestão <ChevronRight size={16}/></button>
           <button className="close-insight" onClick={()=>setInsightVisible(false)} aria-label="Fechar resumo"><X size={17}/></button>
         </div>}
         </> : <section className="section-page">
           {active === "Contas" && <>
-            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Cadastre o saldo atual e vincule cada movimentação à conta correta.</p></div><span className="result-count">{liveData.accounts.length} contas</span></div>
-            <form className="panel account-form" onSubmit={saveAccount}>
+            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Consulte seus saldos e abra o formulário somente quando precisar cadastrar ou corrigir uma conta.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.accounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
+            {accountFormOpen && <form className="panel account-form" onSubmit={saveAccount}>
               <div className="panel-head"><div><h3>{editingAccountId ? "Reconciliar conta" : "Adicionar conta"}</h3><p>O saldo informado vira o ponto de partida; novos lançamentos atualizam o valor automaticamente.</p></div><Landmark size={21}/></div>
               <div className="account-form-fields">
                 <label>Instituição<input value={accountForm.institution} onChange={(event)=>setAccountForm({...accountForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
@@ -1360,9 +1368,9 @@ export default function Dashboard() {
                 <label>Tipo<select value={accountForm.type} onChange={(event)=>setAccountForm({...accountForm,type:event.target.value})}><option value="checking">Conta corrente</option><option value="savings">Poupança</option><option value="wallet">Carteira</option><option value="investment">Investimento</option><option value="credit">Cartão</option></select></label>
                 <label>Saldo atual (R$)<input inputMode="decimal" value={accountForm.balance} onChange={(event)=>setAccountForm({...accountForm,balance:event.target.value})} placeholder="0,00"/></label>
                 <button className="auth-submit import-button" disabled={accountSaving}>{accountSaving ? "Salvando..." : editingAccountId ? "Atualizar saldo" : "Criar conta"}</button>
-                {editingAccountId && <button type="button" className="secondary-form-button" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:""});}}>Cancelar</button>}
+                <button type="button" className="secondary-form-button" onClick={()=>{setEditingAccountId(null);setAccountFormOpen(false);setAccountForm({institution:"",label:"",type:"checking",balance:""});}}>Cancelar</button>
               </div>
-            </form>
+            </form>}
             <div className="account-grid">
               {liveData.accounts.map(account => <article className="account-card" key={account.id}>
                 <span><Wallet size={20}/></span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{displayMoney(calculatedAccountBalance(account))}</strong>
@@ -1373,16 +1381,9 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Transações" && <>
-            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Entradas e saídas consolidadas de todas as contas.</p></div><span className="result-count">{liveData.transactions.length} registros</span></div>
-            {manualEntryPanel}
-            <div className="transaction-filters panel">
-              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
-              <div role="group" aria-label="Filtrar transações">
-                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
-              </div>
-              <span>{filteredTransactions.length} encontrados</span>
-            </div>
-            <form className="panel import-panel" onSubmit={importBankStatement}>
+            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button></div></div>
+            {transactionTool === "entry" && <div className="transaction-tool">{manualEntryPanel}</div>}
+            {transactionTool === "import" && <form className="panel import-panel transaction-tool" onSubmit={importBankStatement}>
               <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
               <div className="import-fields">
                 <label>Banco<input value={importForm.institution} onChange={(event)=>setImportForm({...importForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
@@ -1391,7 +1392,14 @@ export default function Dashboard() {
                 <button className="auth-submit import-button" disabled={importing}>{importing ? "Importando..." : "Importar com segurança"}</button>
               </div>
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
-            </form>
+            </form>}
+            <div className="transaction-filters panel">
+              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
+              <div role="group" aria-label="Filtrar transações">
+                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
+              </div>
+              <span>{filteredTransactions.length} encontrados</span>
+            </div>
             <div className="panel transactions transaction-list">
               {filteredTransactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
@@ -1402,21 +1410,21 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Orçamento" && <div className="budget-page">
-            <div className="section-toolbar"><div><h2>Orçamento do mês</h2><p>Defina limites por categoria e descubra quanto ainda pode gastar sem comprometer o mês.</p></div><span className="result-count">{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span></div>
+            <div className="section-toolbar"><div><h2>Orçamento do mês</h2><p>Acompanhe primeiro o resumo e abra o cadastro apenas quando quiser criar um limite.</p></div><div className="toolbar-actions"><span className="result-count">{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span><button className="section-action" onClick={()=>setBudgetFormOpen((open)=>!open)}><Plus size={16}/>{budgetFormOpen ? "Fechar" : "Novo limite"}</button></div></div>
             <div className="budget-summary-grid">
               <article className="budget-summary primary"><small>Livre para gastar</small><strong>{displayMoney(safeToSpend)}</strong><span>Após gastos, assinaturas e parcelas pendentes</span></article>
               <article className="budget-summary"><small>Limites definidos</small><strong>{displayMoney(budgetLimitTotal)}</strong><span>{budgetRows.length} categorias acompanhadas</span></article>
               <article className="budget-summary"><small>Consumido dos limites</small><strong>{budgetLimitTotal ? Math.round(budgetSpentTotal / budgetLimitTotal * 100) : 0}%</strong><span>{displayMoney(budgetSpentTotal)} utilizados</span></article>
               <article className="budget-summary"><small>Projeção de gastos</small><strong>{displayMoney(projectedExpense)}</strong><span>Ritmo atual até o fim do mês</span></article>
             </div>
-            <form className="panel budget-form" onSubmit={saveBudget}>
+            {budgetFormOpen && <form className="panel budget-form" onSubmit={saveBudget}>
               <div className="panel-head"><div><h3>Novo limite mensal</h3><p>Se a categoria já existir, o valor será atualizado.</p></div><PiggyBank size={21}/></div>
               <div className="budget-form-fields">
                 <label>Categoria<input list="budget-categories" value={budgetForm.category} onChange={(event)=>setBudgetForm({...budgetForm,category:event.target.value})}/><datalist id="budget-categories"><option value="Alimentação"/><option value="Transporte"/><option value="Moradia"/><option value="Saúde"/><option value="Lazer"/><option value="Assinatura"/><option value="Eletrônicos"/><option value="Boletos"/><option value="Outros"/></datalist></label>
                 <label>Limite do mês (R$)<input inputMode="decimal" value={budgetForm.limit} onChange={(event)=>setBudgetForm({...budgetForm,limit:event.target.value})} placeholder="0,00"/></label>
                 <button className="auth-submit import-button" disabled={budgetSaving}>{budgetSaving ? "Salvando..." : "Definir limite"}</button>
               </div>
-            </form>
+            </form>}
             <section className="panel budget-control">
               <div className="panel-head"><div><h3>Controle por categoria</h3><p>Comparação entre gasto real e limite planejado.</p></div>{budgetHealth !== null && <span className={`budget-health ${budgetHealth < 70 ? "warning" : ""}`}>Saúde {budgetHealth}/100</span>}</div>
               <div className="budget-list">{budgetRows.map((item)=><article className="budget-row" key={item.id}>
