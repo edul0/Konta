@@ -129,3 +129,17 @@ html[data-theme="dark"] .recharts-text{fill:#aebdb5}html[data-theme="dark"] .rec
   .chat{height:100dvh;padding-top:env(safe-area-inset-top);padding-bottom:env(safe-area-inset-bottom)}.chat-header{flex:0 0 68px}.chat-input{flex:0 0 calc(62px + env(safe-area-inset-bottom));padding-bottom:calc(9px + env(safe-area-inset-bottom))}.bubble{max-width:90%}
 }
 @media(max-width:390px){.balance-breakdown,.budget-summary-grid,.report-summary-grid{grid-template-columns:1fr}.toolbar-actions{grid-template-columns:1fr}.toolbar-actions .result-count{grid-column:auto}.lp-demo{font-size:90%}}
+
+.mobile-settings{display:none}
+.quick-entry-fields select{height:44px;border:1px solid #dfe5e1;border-radius:9px;background:#fff;padding:0 11px;color:var(--ink);font:12px "DM Sans";outline:0;min-width:0}.quick-entry-fields select:focus{border-color:var(--green);box-shadow:0 0 0 3px #168b6115}
+@media(max-width:700px){
+  .header-actions .mobile-settings{display:grid}
+  .sidebar>.nav-item{display:none!important}
+  .quick-entry-fields label{min-width:0;width:100%}
+  .quick-entry-fields input,.quick-entry-fields select{display:block;width:100%;max-width:100%;height:48px;min-height:48px;padding:0 12px;font-size:14px;line-height:normal}
+  .quick-entry-fields input[type="date"]{font-family:"DM Sans",sans-serif;padding-right:8px;text-align:left}
+  .quick-entry-fields input[type="date"]::-webkit-date-and-time-value{text-align:left;margin:0;min-width:0}
+  .quick-entry-fields input[type="date"]::-webkit-datetime-edit{display:flex;align-items:center;min-width:0;padding:0}
+  .quick-entry-fields input[type="date"]::-webkit-datetime-edit-fields-wrapper{padding:0;min-width:0}
+  .quick-entry-fields input[type="date"]::-webkit-calendar-picker-indicator{width:22px;height:22px;margin:0;padding:4px;opacity:.8}
+}

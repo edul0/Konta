@@ -1888,6 +1888,7 @@ export default function Dashboard() {
           <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
             <button className="icon-btn theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={19}/> : <Moon size={19}/>}</button>
+            <button className="icon-btn mobile-settings" onClick={()=>setActive("Configurações")} aria-label="Abrir configurações"><Settings size={19}/></button>
             <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
             <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
             <button className="connect" onClick={() => setActive("Renda")}><CircleDollarSign size={18}/> Configurar renda</button>
