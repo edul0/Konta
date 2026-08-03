@@ -780,10 +780,10 @@ export default function Dashboard() {
 
   const authenticate = async (event) => {
     event.preventDefault();
-    const invalidPassword = authMode === "signup" ? password.length < 12 : authMode === "login" ? !password : false;
+    const invalidPassword = authMode === "signup" ? password.length < 6 : authMode === "login" ? !password : false;
     if (!email.includes("@") || invalidPassword) {
       setAuthError(authMode === "signup"
-        ? "Informe um e-mail válido e crie uma senha exclusiva com pelo menos 12 caracteres."
+        ? "Informe um e-mail válido e crie uma senha com pelo menos 6 caracteres."
         : "Informe um e-mail válido e sua senha.");
       return;
     }
@@ -827,8 +827,8 @@ export default function Dashboard() {
 
   const updatePassword = async (event) => {
     event.preventDefault();
-    if (newPassword.length < 12) {
-      setAuthError("A nova senha precisa ter pelo menos 12 caracteres.");
+    if (newPassword.length < 6) {
+      setAuthError("A nova senha precisa ter pelo menos 6 caracteres.");
       return;
     }
     setAuthLoading(true);
@@ -1475,7 +1475,7 @@ export default function Dashboard() {
             <p className="eyebrow">NOVA SENHA</p>
             <h2>Recupere seu acesso</h2>
             <label>Nova senha</label>
-            <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 12 caracteres" autoComplete="new-password"/></div>
+            <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete="new-password"/></div>
             {authError && <div className="auth-error">{authError}</div>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Salvando..." : "Salvar nova senha"}</button>
           </form>
@@ -1512,6 +1512,33 @@ export default function Dashboard() {
   }
 
   if (!authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
+    return <main className="landing-shell landing-premium">
+      <nav className="lp-nav">
+        <button className="lp-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Konta — início"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></button>
+        <div className="lp-links"><a href="#recursos">Recursos</a><a href="#como-funciona">Como funciona</a><a href="#seguranca">Segurança</a><a href="#planos">Planos</a></div>
+        <div className="lp-actions"><button className="lp-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="lp-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="lp-primary lp-nav-cta" onClick={()=>openPublicAuth("signup")}>Criar conta <ArrowUpRight size={16}/></button></div>
+      </nav>
+
+      <section className="lp-hero">
+        <div className="lp-hero-copy"><span className="lp-kicker"><i/> CONTROLE FINANCEIRO, SEM RUÍDO</span><h1>Dinheiro organizado.<br/><em>Decisões mais leves.</em></h1><p>Registre, importe e entenda sua vida financeira em um só lugar. A Konta transforma seus próprios dados em uma visão clara do presente e do que vem depois.</p><div className="lp-cta"><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button><button className="lp-secondary" onClick={()=>document.querySelector("#recursos")?.scrollIntoView({behavior:"smooth"})}>Conhecer a Konta <ChevronDown size={17}/></button></div><div className="lp-trust"><span><ShieldCheck size={16}/> Acesso com MFA</span><span><LockKeyhole size={16}/> Dados isolados por usuário</span><span><EyeOff size={16}/> Sem senha bancária</span></div></div>
+        <div className="lp-demo" aria-label="Exemplo ilustrativo do painel da Konta"><div className="lp-demo-top"><div className="lp-demo-brand"><img src="/konta-mark.png" alt=""/><b>konta</b></div><span>Exemplo ilustrativo</span><div className="lp-demo-avatar">EL</div></div><div className="lp-demo-body"><div className="lp-demo-heading"><span><small>VISÃO DO MÊS</small><b>Olá, Eduardo</b></span><button><Bell size={16}/></button></div><article className="lp-balance-card"><small>SALDO ATUAL CADASTRADO</small><strong>R$ 4.280,40</strong><span><TrendingUp size={14}/> R$ 1.120 livres após compromissos</span><div className="lp-bars"><i/><i/><i/><i/><i/><i/><i/></div><div className="lp-months"><span>FEV</span><span>MAR</span><span>ABR</span><span>MAI</span><span>JUN</span><span>JUL</span><span>AGO</span></div></article><div className="lp-demo-grid"><article className="lp-activity"><div><small>MOVIMENTAÇÕES</small><b>Recentes</b></div><ul><li><span className="lp-income"><ArrowDownLeft size={15}/></span><p><b>Salário</b><small>Recebimento</small></p><strong>+ R$ 3.200</strong></li><li><span><CreditCard size={15}/></span><p><b>Mercado</b><small>Alimentação</small></p><strong>− R$ 184,90</strong></li><li><span><CalendarRange size={15}/></span><p><b>Internet</b><small>Assinatura mensal</small></p><strong>− R$ 99,90</strong></li></ul></article><article className="lp-chat"><div className="lp-chat-title"><span><img src="/konta-mark.png" alt=""/></span><p><b>Konta</b><small>Assistente financeira</small></p></div><div className="lp-question">E se eu gastar R$ 600 agora?</div><div className="lp-answer">Depois da compra e dos compromissos, seu saldo projetado seria <b>R$ 520,40.</b></div><small>Baseado nos dados cadastrados</small></article></div></div></div>
+      </section>
+
+      <section className="lp-capability"><span>UMA ROTINA FINANCEIRA COMPLETA</span><div><b>Entradas e saídas</b><i/><b>Parcelas</b><i/><b>Assinaturas</b><i/><b>Metas</b><i/><b>IA com consentimento</b></div></section>
+
+      <section className="lp-section" id="recursos"><header className="lp-section-head"><div><span className="lp-kicker"><i/> FEITA PARA A VIDA REAL</span><h2>Do extrato à decisão,<br/>sem perder o contexto.</h2></div><p>Não é só um lugar para anotar gastos. É uma estrutura para entender o mês, corrigir registros e planejar antes de comprar.</p></header><div className="lp-bento"><article className="lp-bento-wide"><span className="lp-number">01</span><div className="lp-icon"><LayoutGrid size={23}/></div><h3>Veja o mês inteiro</h3><p>Saldo atual, entradas, saídas e compromissos futuros reunidos em uma leitura direta.</p><div className="lp-mini-report"><span><i className="food"/>Alimentação <b>38%</b></span><span><i className="bills"/>Contas <b>31%</b></span><span><i className="other"/>Outros <b>31%</b></span></div></article><article className="lp-bento-chat"><span className="lp-number">02</span><div className="lp-icon"><MessageCircle size={23}/></div><h3>Pergunte antes de gastar</h3><p>Simule compras à vista ou parceladas considerando saldo e despesas mensais cadastradas.</p><div className="lp-dialog"><span>Quanto sobra se eu parcelar em 4x?</span><b>A Konta calcula o impacto mês a mês.</b></div></article><article><span className="lp-number">03</span><div className="lp-icon"><FileUp size={23}/></div><h3>Importe sem bagunçar</h3><p>Arquivos OFX e CSV são organizados por conta, com detecção de possíveis duplicidades e transferências internas.</p></article><article><span className="lp-number">04</span><div className="lp-icon"><Target size={23}/></div><h3>Metas que acompanham você</h3><p>Crie objetivos, atualize o progresso e entenda quanto precisa guardar para chegar lá.</p></article></div></section>
+
+      <section className="lp-process" id="como-funciona"><div className="lp-process-copy"><span className="lp-kicker"><i/> COMO FUNCIONA</span><h2>Você registra.<br/>A Konta conecta os pontos.</h2><p>Controle manual quando quiser, importação quando precisar e inteligência para transformar registros em próximos passos.</p></div><ol><li><span>01</span><div><b>Traga sua realidade</b><p>Cadastre renda e gastos ou importe extratos bancários em OFX e CSV.</p></div></li><li><span>02</span><div><b>Revise e organize</b><p>Edite, exclua, desfaça ações e mantenha contas e categorias consistentes.</p></div></li><li><span>03</span><div><b>Decida com contexto</b><p>Consulte relatórios, acompanhe compromissos e simule cenários no chat.</p></div></li></ol></section>
+
+      <section className="lp-security" id="seguranca"><div className="lp-security-copy"><span className="lp-kicker lp-kicker-light"><i/> SEGURANÇA SEM LETRAS MIÚDAS</span><h2>Proteção real.<br/>Promessas honestas.</h2><p>A Konta protege a comunicação e separa os dados de cada conta. Não prometemos criptografia ponta a ponta ou proteção que o produto ainda não implementa.</p><button className="lp-security-link" onClick={()=>openPublicAuth("signup")}>Criar uma conta protegida <ArrowUpRight size={17}/></button></div><div className="lp-security-grid"><article><ShieldCheck size={22}/><b>HTTPS/TLS</b><p>Protege os dados durante a comunicação com o serviço.</p></article><article><Fingerprint size={22}/><b>MFA por aplicativo</b><p>Uma segunda etapa de acesso usando código TOTP.</p></article><article><LockKeyhole size={22}/><b>Isolamento por usuário</b><p>Políticas de banco restringem cada registro ao seu dono.</p></article><article><Trash2 size={22}/><b>Controle dos dados</b><p>Opções para limpar informações ou excluir a conta.</p></article></div></section>
+
+      <section className="lp-plan" id="planos"><div><span className="lp-kicker"><i/> ACESSO ANTECIPADO</span><h2>Use agora. Decidiremos os planos com transparência.</h2><p>A Konta ainda não realiza cobranças. Se uma assinatura for criada no futuro, preço e benefícios serão apresentados antes de qualquer contratação.</p></div><aside><span>DISPONÍVEL HOJE</span><h3>Conta pessoal</h3><strong>R$ 0 <small>neste momento</small></strong><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação OFX e CSV</li><li><CheckCircle2 size={16}/> Chat com IA mediante consentimento</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Criar minha conta <ArrowUpRight size={18}/></button><small>Sem cartão. Nenhuma cobrança ativa.</small></aside></section>
+      <section className="lp-final"><div className="lp-brand lp-brand-light"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><h2>Seu próximo mês começa<br/>com uma visão mais clara.</h2><p>Comece com o que você já sabe. Organize o restante no seu ritmo.</p><button onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button></section>
+      <footer className="lp-footer"><div className="lp-brand"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
+    </main>;
+  }
+
+  if (false && !authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
     const landingFeatures = [
       { icon: MessageCircle, title: "Converse com a Konta", text: "Pergunte quanto gastou, simule uma compra ou registre uma movimentação usando linguagem natural." },
       { icon: FileUp, title: "Importe seus extratos", text: "Organize arquivos OFX e CSV por banco e conta, com proteção contra lançamentos duplicados." },
@@ -1595,7 +1622,7 @@ export default function Dashboard() {
             <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
             {authMode !== "recovery" && <>
               <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
-              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 12 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
             </>}
             {authError && <div className="auth-error">{authError}</div>}
             {authMessage && <div className="auth-message">{authMessage}</div>}
