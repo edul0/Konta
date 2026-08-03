@@ -111,6 +111,7 @@ function understandFinancialEntry(message) {
 export default function Dashboard() {
   const [authenticated, setAuthenticated] = useState(false);
   const [onboarded, setOnboarded] = useState(false);
+  const [profileLoaded, setProfileLoaded] = useState(false);
   const [profile, setProfile] = useState(null);
   const [profileName, setProfileName] = useState("");
   const [profileSaving, setProfileSaving] = useState(false);
@@ -286,6 +287,11 @@ export default function Dashboard() {
     supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") setAuthMode("reset");
+      if (event === "SIGNED_OUT") {
+        setProfile(null);
+        setOnboarded(false);
+        setProfileLoaded(false);
+      }
       setAuthenticated(Boolean(session));
     });
     let appUrlListener;
@@ -363,6 +369,7 @@ export default function Dashboard() {
         setProfile(profileResult.data || null);
         setProfileName(profileResult.data?.display_name || "");
         setOnboarded(Boolean(profileResult.data));
+        setProfileLoaded(true);
         if (income.data) setIncomeForm({
           employment_type: income.data.employment_type,
           gross_salary: String(income.data.gross_salary),
@@ -637,6 +644,16 @@ export default function Dashboard() {
     setNotice("Perfil atualizado com segurança.");
   };
 
+  const logout = async () => {
+    const { error } = await supabase.auth.signOut({ scope: "local" });
+    if (error) { setNotice("Não foi possível sair da conta. Tente novamente."); return; }
+    setAuthenticated(false);
+    setProfile(null);
+    setOnboarded(false);
+    setProfileLoaded(false);
+    setProfileName("");
+  };
+
   const importBankStatement = async (event) => {
     event.preventDefault();
     if (!importForm.file || !importForm.institution.trim() || !importForm.account.trim()) {
@@ -803,6 +820,10 @@ export default function Dashboard() {
     );
   }
 
+  if (authenticated && !profileLoaded) {
+    return <main className="profile-loading"><div className="brand"><span className="brand-mark">n</span><span>nexo</span></div><span className="loading-spinner"/><p>Carregando seu perfil protegido...</p><button onClick={logout}>Sair da conta</button></main>;
+  }
+
   if (!onboarded) {
     const features = [
       { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Mande uma mensagem como você falaria com alguém de confiança. A Nexo transforma suas perguntas em respostas claras, números e próximos passos." },
@@ -814,7 +835,7 @@ export default function Dashboard() {
       <main className="onboarding">
         <header className="onboarding-header">
           <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark">n</span><b>nexo</b></div>
-          <span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span>
+          <div className="onboarding-header-actions"><span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span><button onClick={logout}><LockKeyhole size={15}/> Sair da conta</button></div>
         </header>
         <section className="onboarding-hero">
           <p className="eyebrow">CLAREZA PARA ESCOLHER MELHOR</p>
@@ -1227,7 +1248,7 @@ export default function Dashboard() {
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
-            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={async()=>{await supabase.auth.signOut();setProfile(null);setOnboarded(false)}}>Sair da conta</button></div></article>
+            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={logout}>Sair da conta</button></div></article>
           </div>}
         </section>}
       </section>
