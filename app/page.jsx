@@ -70,6 +70,17 @@ function parseBankFile(text, extension) {
   }).filter((row) => row.date && row.signed !== 0);
 }
 
+function importedTransactionCategory(description, signed) {
+  const text = String(description || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase();
+  if (/open[\s-]?finance|pix|ted|doc|transfer/.test(text)) return signed > 0 ? "Transferência recebida" : "Transferência enviada";
+  if (/salario|pagamento.*salario|folha/.test(text)) return "Salário";
+  if (/ifood|restaurante|lanch|mercado|supermercado|padaria/.test(text)) return "Alimentação";
+  if (/uber|99app|posto|combust|transporte/.test(text)) return "Transporte";
+  if (/netflix|spotify|amazon prime|assinatura/.test(text)) return "Assinatura";
+  if (/energia|luz|agua|telefone|internet|boleto/.test(text)) return "Boletos";
+  return "Importado";
+}
+
 function monthlyDate(firstDate, offset) {
   const [year, month, day] = firstDate.split("-").map(Number);
   const lastDay = new Date(year, month + offset, 0).getDate();
@@ -156,6 +167,7 @@ export default function Dashboard() {
   const [incomeSaving, setIncomeSaving] = useState(false);
   const [dataVersion, setDataVersion] = useState(0);
   const [importing, setImporting] = useState(false);
+  const [organizingImports, setOrganizingImports] = useState(false);
   const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
   const [installmentSaving, setInstallmentSaving] = useState(false);
   const [installmentPaymentSaving, setInstallmentPaymentSaving] = useState(null);
@@ -997,8 +1009,9 @@ export default function Dashboard() {
       }
       const payload = rows.map((row) => ({
         user_id: user.id, account_id: account.id, direction: row.signed > 0 ? "income" : "expense",
-        amount: Math.abs(row.signed), description: row.description.slice(0, 240), category: "Importado",
-        occurred_at: row.date, pending: false, source: "manual", external_ref: `import:${fingerprint}:${row.ref}`
+        amount: Math.abs(row.signed), description: row.description.slice(0, 240), category: importedTransactionCategory(row.description, row.signed),
+        occurred_at: row.date, pending: false, source: "manual", external_ref: `import:${fingerprint}:${row.ref}`,
+        metadata: { registered_via: "bank_import", institution: importForm.institution.trim(), account_label: importForm.account.trim(), file_type: extension }
       }));
       const inserted = await supabase.from("transactions").insert(payload);
       if (inserted.error) throw inserted.error;
@@ -1007,13 +1020,25 @@ export default function Dashboard() {
         imported_rows: payload.length, skipped_rows: 0
       });
       if (registered.error) throw registered.error;
+      const organized = await supabase.rpc("organize_imported_bank_transfers");
+      const organizedPairs = organized.error ? 0 : Number(organized.data || 0);
       setImportForm({ institution: "", account: "", file: null });
       setTransactionTool(null);
       setDataVersion((version) => version + 1);
-      setNotice(`${payload.length} movimentações importadas. O arquivo original não foi armazenado.`);
+      setNotice(`${payload.length} movimentações importadas${organizedPairs ? ` e ${organizedPairs} transferências entre contas foram organizadas` : ""}. O arquivo original não foi armazenado.`);
     } catch (error) {
       setNotice(error?.message || "Não foi possível importar o extrato.");
     } finally { setImporting(false); }
+  };
+
+  const organizeImportedTransfers = async () => {
+    setOrganizingImports(true);
+    const { data, error } = await supabase.rpc("organize_imported_bank_transfers");
+    setOrganizingImports(false);
+    if (error) { setNotice("Não foi possível revisar as transferências importadas."); return; }
+    setDataVersion((version) => version + 1);
+    const pairs = Number(data || 0);
+    setNotice(pairs ? `${pairs} transferências entre suas contas foram organizadas e retiradas de receitas e gastos.` : "Nenhum novo par seguro de transferência foi encontrado.");
   };
 
   const createInstallmentPlan = async (event) => {
@@ -1301,7 +1326,8 @@ export default function Dashboard() {
   const filteredTransactions = liveData.transactions.filter((entry) => {
     const matchesDirection = transactionDirection === "all" || entry.direction === transactionDirection;
     const query = transactionSearch.trim().toLocaleLowerCase("pt-BR");
-    const matchesSearch = !query || `${entry.description} ${entry.category || ""}`.toLocaleLowerCase("pt-BR").includes(query);
+    const account = liveData.accounts.find((item) => item.id === entry.account_id);
+    const matchesSearch = !query || `${entry.description} ${entry.category || ""} ${account?.institution_name || ""} ${account?.account_label || ""}`.toLocaleLowerCase("pt-BR").includes(query);
     return matchesDirection && matchesSearch;
   });
   const financialAlerts = buildFinancialAlerts(liveData);
@@ -1500,6 +1526,7 @@ export default function Dashboard() {
                 <button className="auth-submit import-button" disabled={importing}>{importing ? "Importando..." : "Importar com segurança"}</button>
               </div>
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
+              <button type="button" className="organize-imports" disabled={organizingImports} onClick={organizeImportedTransfers}>{organizingImports ? "Revisando extratos..." : "Organizar transferências já importadas"}</button>
             </form>}
             <div className="transaction-filters panel">
               <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
@@ -1512,7 +1539,7 @@ export default function Dashboard() {
               {filteredTransactions.map(entry => {
                 const value = entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount);
                 const account = liveData.accounts.find((item)=>item.id === entry.account_id);
-                return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {account?.account_label || "Sem conta"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
+                return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.description}</b><small>{entry.category || "Outros"} · {account ? `${account.institution_name} / ${account.account_label}` : "Sem conta"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
               {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
             </div>
