@@ -158,6 +158,7 @@ export default function Dashboard() {
   const [importing, setImporting] = useState(false);
   const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
   const [installmentSaving, setInstallmentSaving] = useState(false);
+  const [installmentPaymentSaving, setInstallmentPaymentSaving] = useState(null);
   const [manualEntrySaving, setManualEntrySaving] = useState(false);
   const [manualEntry, setManualEntry] = useState({ direction: "income", amount: "", description: "", category: "", account_id: "", date: new Date().toISOString().slice(0, 10), status: "settled" });
   const [editingEntry, setEditingEntry] = useState(null);
@@ -1030,14 +1031,16 @@ export default function Dashboard() {
 
   const toggleInstallmentPaid = async (installment) => {
     const paid = installment.status === "paid";
-    const result = await supabase.from("installments").update({
-      status: paid ? "pending" : "paid", paid_at: paid ? null : new Date().toISOString(), updated_at: new Date().toISOString()
-    }).eq("id", installment.id);
+    if (paid && !window.confirm("Desfazer o pagamento desta parcela? Ela voltará para pendente.")) return;
+    setInstallmentPaymentSaving(installment.id);
+    const result = await supabase.rpc("set_installment_payment_status", {
+      p_installment_id: installment.id,
+      p_paid: !paid
+    });
+    setInstallmentPaymentSaving(null);
     if (result.error) { setNotice("Não foi possível atualizar a parcela."); return; }
-    const siblings = liveData.installments.filter((item) => item.plan_id === installment.plan_id);
-    const allPaid = siblings.every((item) => item.id === installment.id ? !paid : item.status === "paid");
-    await supabase.from("installment_plans").update({ status: allPaid ? "completed" : "active", updated_at: new Date().toISOString() }).eq("id", installment.plan_id);
     setDataVersion((version) => version + 1);
+    setNotice(paid ? "Pagamento desfeito. A parcela voltou para pendente." : "Parcela marcada como paga. Você pode desfazer se precisar.");
   };
 
   if (authMode === "reset") {
@@ -1593,9 +1596,9 @@ export default function Dashboard() {
                   <div className="installment-list">{planInstallments.map((item) => {
                     const overdue = item.status !== "paid" && new Date(`${item.due_date}T23:59:59`) < new Date();
                     return <div className={`installment-row ${item.status === "paid" ? "is-paid" : overdue ? "is-overdue" : ""}`} key={item.id}>
-                      <button type="button" onClick={()=>toggleInstallmentPaid(item)} aria-label={item.status === "paid" ? "Marcar como pendente" : "Marcar como paga"}>{item.status === "paid" ? <CheckCircle2 size={19}/> : <span/>}</button>
                       <div><b>Parcela {item.installment_number}/{plan.total_installments}</b><small>{new Date(`${item.due_date}T12:00:00`).toLocaleDateString("pt-BR")}{overdue ? " · atrasada" : item.status === "paid" ? " · paga" : " · pendente"}</small></div>
                       <strong>{displayMoney(Number(item.amount))}</strong>
+                      <button type="button" className={`installment-action ${item.status === "paid" ? "undo" : ""}`} disabled={installmentPaymentSaving === item.id} onClick={()=>toggleInstallmentPaid(item)}>{installmentPaymentSaving === item.id ? "Salvando..." : item.status === "paid" ? "Desfazer pagamento" : "Marcar como paga"}</button>
                     </div>;
                   })}</div>
                 </article>;
