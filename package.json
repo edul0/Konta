@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build && node scripts/prepare-sites-build.mjs",
+    "test:bank-import": "node --test src/lib/bank-import.test.mjs",
     "start": "vite preview"
   },
   "dependencies": {

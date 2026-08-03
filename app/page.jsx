@@ -3,6 +3,7 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
+import { decodeBankFile, parseBankFile } from "../src/lib/bank-import.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import {
@@ -28,54 +29,6 @@ async function sha256(value) {
   const bytes = new TextEncoder().encode(value);
   const digest = await crypto.subtle.digest("SHA-256", bytes);
   return `sha256:${Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
-}
-
-function parseCsvLine(line, delimiter) {
-  const fields = [];
-  let value = "";
-  let quoted = false;
-  for (let index = 0; index < line.length; index += 1) {
-    const char = line[index];
-    if (char === '"' && line[index + 1] === '"') { value += '"'; index += 1; }
-    else if (char === '"') quoted = !quoted;
-    else if (char === delimiter && !quoted) { fields.push(value.trim()); value = ""; }
-    else value += char;
-  }
-  fields.push(value.trim());
-  return fields;
-}
-
-function normalizeDate(value) {
-  const raw = String(value || "").trim();
-  const br = raw.match(/^(\d{2})[/-](\d{2})[/-](\d{4})/);
-  if (br) return `${br[3]}-${br[2]}-${br[1]}T12:00:00.000Z`;
-  const iso = raw.match(/^(\d{4})(\d{2})(\d{2})|^(\d{4})-(\d{2})-(\d{2})/);
-  if (iso) return iso[1] ? `${iso[1]}-${iso[2]}-${iso[3]}T12:00:00.000Z` : `${iso[4]}-${iso[5]}-${iso[6]}T12:00:00.000Z`;
-  const parsed = new Date(raw);
-  return Number.isNaN(parsed.getTime()) ? null : parsed.toISOString();
-}
-
-function parseBankFile(text, extension) {
-  if (extension === "ofx") {
-    return [...text.matchAll(/<STMTTRN>([\s\S]*?)(?=<STMTTRN>|<\/BANKTRANLIST>|$)/gi)].map((match, index) => {
-      const tag = (name) => match[1].match(new RegExp(`<${name}>([^<\\r\\n]+)`, "i"))?.[1]?.trim();
-      const signed = parseBrazilianNumber(tag("TRNAMT"));
-      return { date: normalizeDate(tag("DTPOSTED")), description: tag("NAME") || tag("MEMO") || "Movimentação bancária", signed, ref: tag("FITID") || `ofx-${index}` };
-    }).filter((row) => row.date && row.signed !== 0);
-  }
-  const lines = text.replace(/^\uFEFF/, "").split(/\r?\n/).filter(Boolean);
-  if (lines.length < 2) return [];
-  const delimiter = (lines[0].match(/;/g) || []).length > (lines[0].match(/,/g) || []).length ? ";" : ",";
-  const headers = parseCsvLine(lines[0], delimiter).map((header) => header.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim());
-  const find = (...names) => headers.findIndex((header) => names.some((name) => header === name || header.includes(name)));
-  const dateIndex = find("data", "date");
-  const descriptionIndex = find("descricao", "historico", "description", "memo");
-  const amountIndex = find("valor", "amount", "quantia");
-  if ([dateIndex, descriptionIndex, amountIndex].some((index) => index < 0)) return [];
-  return lines.slice(1).map((line, index) => {
-    const fields = parseCsvLine(line, delimiter);
-    return { date: normalizeDate(fields[dateIndex]), description: fields[descriptionIndex] || "Movimentação bancária", signed: parseBrazilianNumber(fields[amountIndex]), ref: `csv-${index}` };
-  }).filter((row) => row.date && row.signed !== 0);
 }
 
 function importedTransactionCategory(description, signed) {
@@ -1349,10 +1302,11 @@ export default function Dashboard() {
     if (!["csv", "ofx"].includes(extension)) { setNotice("Use um extrato no formato OFX ou CSV."); return; }
     setImporting(true);
     try {
-      const text = await importForm.file.text();
-      const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(text));
+      const fileBuffer = await importForm.file.arrayBuffer();
+      const text = decodeBankFile(fileBuffer);
+      const digest = await crypto.subtle.digest("SHA-256", fileBuffer);
       const fingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
-      const rows = parseBankFile(text, extension);
+      const rows = parseBankFile(text, extension, importForm.institution);
       if (!rows.length) throw new Error("Não encontrei data, descrição e valor válidos no arquivo.");
       const { data: userData } = await supabase.auth.getUser();
       const user = userData.user;
