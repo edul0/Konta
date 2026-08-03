@@ -3,6 +3,7 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
+import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -18,13 +19,6 @@ const getNativeAuthCallbackUrl = (recovery = false) =>
 
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
-}
-
-function parseBrazilianNumber(value) {
-  const clean = String(value || "").replace(/[R$\s]/g, "");
-  const normalized = clean.includes(",") ? clean.replace(/\./g, "").replace(",", ".") : clean;
-  const number = Number(normalized);
-  return Number.isFinite(number) ? number : 0;
 }
 
 function parseCsvLine(line, delimiter) {
@@ -126,34 +120,6 @@ function buildFinancialAlerts(data) {
     });
   }
   return alerts.sort((a, b) => (a.type === "danger" ? -1 : 1) - (b.type === "danger" ? -1 : 1)).slice(0, 30);
-}
-
-function understandFinancialEntry(message) {
-  const normalized = message.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
-  const isIncome = /\b(recebi|ganhei|caiu|depositaram|salario|renda)\b/.test(normalized);
-  const isExpense = /\b(comprei|gastei|paguei|custou|registrar|despesa|lanche|delivery)\b/.test(normalized);
-  if (!isIncome && !isExpense) return null;
-  const amountMatch = normalized.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})|\d+(?:[.,]\d{1,2})?)/);
-  const amount = parseBrazilianNumber(amountMatch?.[1]);
-  if (amount <= 0) return null;
-  const categories = [
-    ["Alimentação", /\b(lanche|comida|delivery|restaurante|almoco|jantar|cafe|mercado)\b/],
-    ["Transporte", /\b(uber|99|onibus|metro|gasolina|combustivel|transporte)\b/],
-    ["Moradia", /\b(aluguel|condominio|energia|luz|agua|internet)\b/],
-    ["Saúde", /\b(remedio|farmacia|medico|consulta|saude)\b/],
-    ["Lazer", /\b(cinema|show|jogo|passeio|lazer)\b/]
-  ];
-  const category = categories.find(([, pattern]) => pattern.test(normalized))?.[0] || (isIncome ? "Receita" : "Outros");
-  const occurredAt = new Date();
-  if (/\bontem\b/.test(normalized)) occurredAt.setDate(occurredAt.getDate() - 1);
-  const description = message
-    .replace(/(?:r\$\s*)?\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|(?:r\$\s*)?\d+(?:[.,]\d{1,2})?/i, "")
-    .replace(/\b(hoje|ontem)\b/gi, "").replace(/\s+/g, " ").trim();
-  return {
-    direction: isIncome ? "income" : "expense", amount, category,
-    description: (description || (isIncome ? "Receita informada no chat" : "Despesa informada no chat")).slice(0, 160),
-    occurred_at: occurredAt.toISOString()
-  };
 }
 
 export default function Dashboard() {
