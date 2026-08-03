@@ -9,7 +9,7 @@ const cors = {
 const json = (body: unknown, status = 200) =>
   new Response(JSON.stringify(body), {
     status,
-    headers: { ...cors, "content-type": "application/json", "cache-control": "no-store" }
+    headers: { ...cors, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" }
   });
 const number = (value: unknown) => Number(value || 0);
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
@@ -110,12 +110,13 @@ Deno.serve(async (request: Request) => {
     for (const category of Object.keys(value.categories)) value.categories[category] = round(value.categories[category]);
   }
 
-  const recentTransactions = (transactionResult.data || []).slice(0, 25).map((entry) => ({
+  const needsTransactionDetails = /(?:onde|qual|quais|compra|comprei|gastei|gasto|transa[cç][aã]o|lanche|delivery|mercado|loja|estabelecimento|descri[cç][aã]o)/i.test(question);
+  const recentTransactions = (transactionResult.data || []).slice(0, needsTransactionDetails ? 20 : 10).map((entry) => ({
     date: String(entry.occurred_at).slice(0, 10),
     direction: entry.direction,
     amount: number(entry.amount),
     category: entry.category || "Outros",
-    description: String(entry.description || "Sem descrição").slice(0, 100),
+    ...(needsTransactionDetails ? { description: String(entry.description || "Sem descrição").slice(0, 80) } : {}),
     pending: Boolean(entry.pending)
   }));
   const installments = (installmentResult.data || []).map((item) => {
@@ -267,7 +268,7 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
     action: "analyze_minimized_context",
     resource_type: "financial_snapshot",
     purpose: "answer_user_question",
-    fields_accessed: ["transaction_summaries", "recent_transaction_descriptions", "income_and_benefits", "installments", "recurring_obligations", "budgets", "goals", "account_balance_summary"],
+    fields_accessed: ["transaction_summaries", ...(needsTransactionDetails ? ["recent_transaction_descriptions"] : []), "income_and_benefits", "installments", "recurring_obligations", "budgets", "goals", "account_balance_summary"],
     metadata_redacted: {
       months: Object.keys(monthly).length,
       recent_transactions: recentTransactions.length,

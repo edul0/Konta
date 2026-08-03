@@ -599,8 +599,11 @@ export default function Dashboard() {
 
   const authenticate = async (event) => {
     event.preventDefault();
-    if (!email.includes("@") || (authMode !== "recovery" && password.length < 6)) {
-      setAuthError("Informe um e-mail válido e uma senha com pelo menos 6 caracteres.");
+    const invalidPassword = authMode === "signup" ? password.length < 12 : authMode === "login" ? !password : false;
+    if (!email.includes("@") || invalidPassword) {
+      setAuthError(authMode === "signup"
+        ? "Informe um e-mail válido e crie uma senha exclusiva com pelo menos 12 caracteres."
+        : "Informe um e-mail válido e sua senha.");
       return;
     }
     setAuthError("");
@@ -643,8 +646,8 @@ export default function Dashboard() {
 
   const updatePassword = async (event) => {
     event.preventDefault();
-    if (newPassword.length < 8) {
-      setAuthError("A nova senha precisa ter pelo menos 8 caracteres.");
+    if (newPassword.length < 12) {
+      setAuthError("A nova senha precisa ter pelo menos 12 caracteres.");
       return;
     }
     setAuthLoading(true);
@@ -1215,7 +1218,7 @@ export default function Dashboard() {
             <p className="eyebrow">NOVA SENHA</p>
             <h2>Recupere seu acesso</h2>
             <label>Nova senha</label>
-            <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 8 caracteres" autoComplete="new-password"/></div>
+            <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 12 caracteres" autoComplete="new-password"/></div>
             {authError && <div className="auth-error">{authError}</div>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Salvando..." : "Salvar nova senha"}</button>
           </form>
@@ -1269,7 +1272,7 @@ export default function Dashboard() {
       </section>
 
       <section className="landing-security" id="seguranca">
-        <div className="landing-security-icon"><ShieldCheck size={35}/></div><div><p>PRIVACIDADE COMO BASE</p><h2>Seus dados financeiros continuam sendo seus.</h2><span>Login protegido, acesso individual aos registros e exclusão definitiva da conta pelo próprio aplicativo.</span></div><ul><li><CheckCircle2 size={17}/> Conexões criptografadas</li><li><CheckCircle2 size={17}/> Dados isolados por usuário</li><li><CheckCircle2 size={17}/> Extrato original não armazenado</li><li><CheckCircle2 size={17}/> Controle para limpar ou excluir</li></ul>
+        <div className="landing-security-icon"><ShieldCheck size={35}/></div><div><p>PRIVACIDADE COMO BASE</p><h2>Seus dados financeiros continuam sendo seus.</h2><span>Login protegido, acesso individual aos registros e exclusão definitiva da conta pelo próprio aplicativo.</span></div><ul><li><CheckCircle2 size={17}/> Tráfego protegido por HTTPS/TLS</li><li><CheckCircle2 size={17}/> Dados isolados por usuário</li><li><CheckCircle2 size={17}/> Extrato original não armazenado</li><li><CheckCircle2 size={17}/> Controle para limpar ou excluir</li></ul>
       </section>
 
       <section className="landing-future" id="futuro">
@@ -1291,7 +1294,7 @@ export default function Dashboard() {
             <h1>Seu dinheiro.<br/>Sob seu controle.</h1>
             <p>Renda, benefícios e inteligência artificial para organizar sua vida financeira com privacidade.</p>
             <div className="security-points">
-              <span><LockKeyhole size={17}/> Criptografia em todas as conexões</span>
+              <span><LockKeyhole size={17}/> Comunicação protegida por HTTPS/TLS</span>
               <span><Fingerprint size={17}/> Sessão protegida neste aparelho</span>
               <span><EyeOff size={17}/> Nenhuma senha bancária armazenada</span>
             </div>
@@ -1308,7 +1311,7 @@ export default function Dashboard() {
             <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
             {authMode !== "recovery" && <>
               <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
-              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder="Mínimo de 6 caracteres" autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 12 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
             </>}
             {authError && <div className="auth-error">{authError}</div>}
             {authMessage && <div className="auth-message">{authMessage}</div>}
@@ -1889,7 +1892,7 @@ export default function Dashboard() {
           </div>}
           {active === "Configurações" && <div className="settings-grid">
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
-            <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária.</p><b>Proteção por usuário ativa</b></div></article>
+            <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária. HTTPS/TLS protege o tráfego; não oferecemos criptografia ponta a ponta nem criptografia individual de cada campo financeiro neste momento.</p><b>Proteção por usuário ativa</b></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
