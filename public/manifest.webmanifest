@@ -1,0 +1,15 @@
+{
+  "name": "Konta — Finanças com IA",
+  "short_name": "Konta",
+  "description": "Organize receitas, gastos, parcelas, assinaturas e metas em um só lugar.",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#f4f1e9",
+  "theme_color": "#123b2e",
+  "lang": "pt-BR",
+  "categories": ["finance", "productivity"],
+  "icons": [
+    { "src": "/konta-icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }
+  ]
+}

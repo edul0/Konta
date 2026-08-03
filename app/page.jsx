@@ -9,7 +9,7 @@ import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
   Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
-  FileUp, Moon, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Sun, Target, TrendingUp,
+  Download, FileUp, Moon, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Sun, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
@@ -258,6 +258,7 @@ export default function Dashboard() {
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
   const [privacyScreen, setPrivacyScreen] = useState(false);
+  const [iosInstallGuide, setIosInstallGuide] = useState(false);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [budgetFormOpen, setBudgetFormOpen] = useState(false);
   const [incomeForm, setIncomeForm] = useState({
@@ -275,6 +276,14 @@ export default function Dashboard() {
     localStorage.setItem("konta-theme-preference", theme);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d1713" : "#f6f8f6");
   }, [theme]);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("instalar") === "ios" && !Capacitor.isNativePlatform()) {
+      setPublicView("landing");
+      setIosInstallGuide(true);
+    }
+  }, []);
 
   useEffect(() => {
     const protectWhenHidden = () => setPrivacyScreen(document.visibilityState !== "visible");
@@ -1516,8 +1525,10 @@ export default function Dashboard() {
       <nav className="lp-nav">
         <button className="lp-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Konta — início"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></button>
         <div className="lp-links"><a href="#recursos">Recursos</a><a href="#como-funciona">Como funciona</a><a href="#seguranca">Segurança</a><a href="#planos">Planos</a></div>
-        <div className="lp-actions"><button className="lp-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="lp-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="lp-primary lp-nav-cta" onClick={()=>openPublicAuth("signup")}>Criar conta <ArrowUpRight size={16}/></button></div>
+        <div className="lp-actions"><button className="lp-install-link" onClick={()=>setIosInstallGuide(true)}><Download size={16}/> Instalar no iPhone</button><button className="lp-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="lp-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="lp-primary lp-nav-cta" onClick={()=>openPublicAuth("signup")}>Criar conta <ArrowUpRight size={16}/></button></div>
       </nav>
+
+      {iosInstallGuide && <div className="modal-overlay ios-install-overlay" role="dialog" aria-modal="true" aria-labelledby="ios-install-title" onClick={()=>setIosInstallGuide(false)}><section className="connect-modal ios-install-card" onClick={event=>event.stopPropagation()}><button className="modal-close" type="button" onClick={()=>setIosInstallGuide(false)} aria-label="Fechar"><X size={18}/></button><div className="ios-install-icon"><img src="/konta-icon.png" alt=""/></div><span className="lp-kicker"><i/> APP PARA IPHONE</span><h2 id="ios-install-title">Instale a Konta sem pagar nada</h2><p className="modal-copy">Abra este link no <b>Safari</b>. Depois, conclua em três passos:</p><ol className="ios-install-steps"><li><span>1</span><p>Toque no botão <b>Compartilhar</b> do Safari.</p></li><li><span>2</span><p>Escolha <b>Adicionar à Tela de Início</b>.</p></li><li><span>3</span><p>Ative <b>Abrir como App da Web</b> e toque em <b>Adicionar</b>.</p></li></ol><p className="ios-install-note"><ShieldCheck size={16}/> O login e seus dados continuam sincronizados com a mesma conta.</p><button className="auth-submit" type="button" onClick={()=>setIosInstallGuide(false)}>Entendi, vou instalar</button></section></div>}
 
       <section className="lp-hero">
         <div className="lp-hero-copy"><span className="lp-kicker"><i/> CONTROLE FINANCEIRO, SEM RUÍDO</span><h1>Dinheiro organizado.<br/><em>Decisões mais leves.</em></h1><p>Registre, importe e entenda sua vida financeira em um só lugar. A Konta transforma seus próprios dados em uma visão clara do presente e do que vem depois.</p><div className="lp-cta"><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button><button className="lp-secondary" onClick={()=>document.querySelector("#recursos")?.scrollIntoView({behavior:"smooth"})}>Conhecer a Konta <ChevronDown size={17}/></button></div><div className="lp-trust"><span><ShieldCheck size={16}/> Acesso com MFA</span><span><LockKeyhole size={16}/> Dados isolados por usuário</span><span><EyeOff size={16}/> Sem senha bancária</span></div></div>
