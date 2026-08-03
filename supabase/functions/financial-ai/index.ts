@@ -2,20 +2,31 @@ import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 
 const MODEL = "gemini-3.5-flash";
-const cors = {
-  "Access-Control-Allow-Origin": "*",
-  "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type"
-};
-const json = (body: unknown, status = 200) =>
-  new Response(JSON.stringify(body), {
-    status,
-    headers: { ...cors, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" }
-  });
+const AI_POLICY_VERSION = "2026-08-03-v2";
+const allowedOrigins = new Set([
+  "https://nexo-financas-ia.eduardo007brazil.chatgpt.site",
+  "http://localhost",
+  "capacitor://localhost"
+]);
 const number = (value: unknown) => Number(value || 0);
 const round = (value: number) => Math.round((value + Number.EPSILON) * 100) / 100;
 const monthKey = (value: string) => String(value).slice(0, 7);
 
 Deno.serve(async (request: Request) => {
+  const origin = request.headers.get("origin");
+  const originAllowed = !origin || allowedOrigins.has(origin) || /^http:\/\/(?:localhost|127\.0\.0\.1)(?::\d+)?$/.test(origin);
+  const cors = {
+    ...(originAllowed && origin ? { "Access-Control-Allow-Origin": origin } : {}),
+    "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
+    "Access-Control-Allow-Methods": "POST, OPTIONS",
+    "Vary": "Origin"
+  };
+  const json = (body: unknown, status = 200) =>
+    new Response(JSON.stringify(body), {
+      status,
+      headers: { ...cors, "content-type": "application/json", "cache-control": "no-store", "x-content-type-options": "nosniff" }
+    });
+  if (!originAllowed) return json({ error: "Origem não autorizada" }, 403);
   if (request.method === "OPTIONS") return new Response("ok", { headers: cors });
   if (request.method !== "POST") return json({ error: "Método não permitido" }, 405);
   const authHeader = request.headers.get("Authorization");
@@ -30,6 +41,37 @@ Deno.serve(async (request: Request) => {
   );
   const { data: { user }, error: userError } = await supabase.auth.getUser();
   if (userError || !user) return json({ error: "Sessão inválida" }, 401);
+
+  const consentResult = await supabase.from("user_consents")
+    .select("id,policy_version,scopes,expires_at")
+    .eq("kind", "ai_processing")
+    .is("revoked_at", null)
+    .maybeSingle();
+  const consent = consentResult.data;
+  const consentExpired = consent?.expires_at && new Date(consent.expires_at) <= new Date();
+  if (consentResult.error || !consent || consentExpired || consent.policy_version !== AI_POLICY_VERSION
+    || !Array.isArray(consent.scopes) || !consent.scopes.includes("financial_summary") || !consent.scopes.includes("chat_history")) {
+    return json({ error: "Autorize o processamento pela IA nas configurações de privacidade.", code: "AI_CONSENT_REQUIRED" }, 403);
+  }
+
+  const admin = createClient(
+    Deno.env.get("SUPABASE_URL")!,
+    Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!,
+    { auth: { persistSession: false, autoRefreshToken: false } }
+  );
+  const rateWindow = new Date(Date.now() - 60_000).toISOString();
+  const cleanupCutoff = new Date(Date.now() - 24 * 60 * 60 * 1000).toISOString();
+  const [rateInsert, rateCount, rateCleanup] = await Promise.all([
+    admin.from("ai_request_events").insert({ user_id: user.id }),
+    admin.from("ai_request_events").select("id", { count: "exact", head: true })
+      .eq("user_id", user.id).gte("occurred_at", rateWindow),
+    admin.from("ai_request_events").delete().lt("occurred_at", cleanupCutoff)
+  ]);
+  if (rateCleanup.error) console.error("financial-ai rate cleanup failed", rateCleanup.error.code);
+  if (rateInsert.error || rateCount.error) return json({ error: "Não foi possível validar o limite de segurança." }, 500);
+  if (Number(rateCount.count || 0) >= 10) {
+    return json({ error: "Muitas análises em pouco tempo. Aguarde um minuto.", code: "RATE_LIMITED" }, 429);
+  }
 
   const body = await request.json().catch(() => ({}));
   const question = String(body.question || "").trim().slice(0, 700);
@@ -261,7 +303,7 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
     ?.map((part: { text?: string }) => part.text || "").join("").trim();
   if (!answer) return json({ error: "A IA não produziu uma resposta válida" }, 502);
 
-  const auditResult = await supabase.from("audit_events").insert({
+  const auditResult = await admin.from("audit_events").insert({
     user_id: user.id,
     actor_type: "ai",
     actor_id: MODEL,

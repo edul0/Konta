@@ -15,11 +15,19 @@ import {
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
+const AI_POLICY_VERSION = "2026-08-03-v2";
+const AI_CONSENT_NOTICE = "Autorizo a Konta a enviar ao Google Gemini minha pergunta, até 10 mensagens recentes e somente o contexto financeiro necessário: resumos, categorias, valores e, quando indispensáveis, descrições recentes. No plano gratuito, o Google pode usar o conteúdo para melhorar seus produtos. Posso revogar esta autorização quando quiser.";
 const getNativeAuthCallbackUrl = (recovery = false) =>
   recovery ? `${AUTH_CALLBACK_URL}?type=recovery` : AUTH_CALLBACK_URL;
 
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
+}
+
+async function sha256(value) {
+  const bytes = new TextEncoder().encode(value);
+  const digest = await crypto.subtle.digest("SHA-256", bytes);
+  return `sha256:${Array.from(new Uint8Array(digest)).map((byte) => byte.toString(16).padStart(2, "0")).join("")}`;
 }
 
 function parseCsvLine(line, delimiter) {
@@ -192,6 +200,16 @@ export default function Dashboard() {
     { from: "ai", text: "Olá! Eu sou a Konta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
   ]);
   const [aiThinking, setAiThinking] = useState(false);
+  const [aiConsent, setAiConsent] = useState(false);
+  const [aiConsentLoaded, setAiConsentLoaded] = useState(false);
+  const [aiConsentSaving, setAiConsentSaving] = useState(false);
+  const [mfaChallengeRequired, setMfaChallengeRequired] = useState(false);
+  const [mfaFactorId, setMfaFactorId] = useState("");
+  const [mfaCode, setMfaCode] = useState("");
+  const [mfaError, setMfaError] = useState("");
+  const [mfaLoading, setMfaLoading] = useState(false);
+  const [mfaEnrollment, setMfaEnrollment] = useState(null);
+  const [mfaEnabled, setMfaEnabled] = useState(false);
   const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
@@ -239,6 +257,7 @@ export default function Dashboard() {
   });
   const [notificationPermission, setNotificationPermission] = useState(Capacitor.isNativePlatform() ? "prompt" : "web");
   const [insightVisible, setInsightVisible] = useState(true);
+  const [privacyScreen, setPrivacyScreen] = useState(false);
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [budgetFormOpen, setBudgetFormOpen] = useState(false);
   const [incomeForm, setIncomeForm] = useState({
@@ -248,7 +267,7 @@ export default function Dashboard() {
     other_benefits_monthly: ""
   });
 
-  const displayMoney = (n) => hidden ? "R$ ••••••" : money(n);
+  const displayMoney = (n) => hidden || privacyScreen ? "R$ ••••••" : money(n);
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -256,6 +275,59 @@ export default function Dashboard() {
     localStorage.setItem("konta-theme-preference", theme);
     document.querySelector('meta[name="theme-color"]')?.setAttribute("content", theme === "dark" ? "#0d1713" : "#f6f8f6");
   }, [theme]);
+
+  useEffect(() => {
+    const protectWhenHidden = () => setPrivacyScreen(document.visibilityState !== "visible");
+    document.addEventListener("visibilitychange", protectWhenHidden);
+    let appStateListener;
+    if (Capacitor.isNativePlatform()) {
+      CapacitorApp.addListener("appStateChange", ({ isActive }) => setPrivacyScreen(!isActive))
+        .then((listener) => { appStateListener = listener; });
+    }
+    return () => {
+      document.removeEventListener("visibilitychange", protectWhenHidden);
+      appStateListener?.remove();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!authenticated || !supabase) return undefined;
+    let lastActivity = Date.now();
+    const markActivity = () => { lastActivity = Date.now(); };
+    const events = ["pointerdown", "keydown", "touchstart"];
+    events.forEach((eventName) => window.addEventListener(eventName, markActivity, { passive: true }));
+    const timer = window.setInterval(async () => {
+      if (Date.now() - lastActivity < 30 * 60 * 1000) return;
+      window.clearInterval(timer);
+      await supabase.auth.signOut({ scope: "local" }).catch(() => {});
+      setNotice("Sessão encerrada após 30 minutos sem atividade.");
+    }, 60 * 1000);
+    return () => {
+      window.clearInterval(timer);
+      events.forEach((eventName) => window.removeEventListener(eventName, markActivity));
+    };
+  }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || !supabase) {
+      setAiConsent(false);
+      setAiConsentLoaded(false);
+      return undefined;
+    }
+    let mounted = true;
+    supabase.from("user_consents")
+      .select("policy_version,scopes,expires_at")
+      .eq("kind", "ai_processing")
+      .is("revoked_at", null)
+      .maybeSingle()
+      .then(({ data, error }) => {
+        if (!mounted) return;
+        const expired = data?.expires_at && new Date(data.expires_at) <= new Date();
+        setAiConsent(Boolean(!error && data && !expired && data.policy_version === AI_POLICY_VERSION && data.scopes?.includes("financial_summary")));
+        setAiConsentLoaded(true);
+      });
+    return () => { mounted = false; };
+  }, [authenticated]);
 
   async function syncNativeNotifications(data, askPermission = false) {
     if (!Capacitor.isNativePlatform()) return false;
@@ -314,6 +386,51 @@ export default function Dashboard() {
     } catch {
       setNotice("Não foi possível configurar as notificações neste aparelho.");
     }
+  };
+
+  const grantAiConsent = async () => {
+    if (!supabase || aiConsentSaving) return;
+    setAiConsentSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const userId = userData.user?.id;
+    if (!userId) {
+      setAiConsentSaving(false);
+      setNotice("Sua sessão expirou. Entre novamente.");
+      return;
+    }
+    const now = new Date().toISOString();
+    await supabase.from("user_consents").update({ revoked_at: now })
+      .eq("kind", "ai_processing").is("revoked_at", null);
+    const evidenceHash = await sha256(`${AI_POLICY_VERSION}\n${AI_CONSENT_NOTICE}`);
+    const { error } = await supabase.from("user_consents").insert({
+      user_id: userId,
+      kind: "ai_processing",
+      purpose: "Responder perguntas financeiras no chat usando contexto minimizado",
+      scopes: ["financial_summary", "chat_history", "recent_descriptions_when_needed"],
+      policy_version: AI_POLICY_VERSION,
+      evidence_hash: evidenceHash
+    });
+    setAiConsentSaving(false);
+    if (error) {
+      setNotice("Não foi possível registrar sua autorização. Nenhum dado foi enviado à IA.");
+      return;
+    }
+    setAiConsent(true);
+    setNotice("IA externa autorizada. Você pode revogar o acesso a qualquer momento.");
+  };
+
+  const revokeAiConsent = async () => {
+    if (!supabase || aiConsentSaving) return;
+    setAiConsentSaving(true);
+    const { error } = await supabase.from("user_consents").update({ revoked_at: new Date().toISOString() })
+      .eq("kind", "ai_processing").is("revoked_at", null);
+    setAiConsentSaving(false);
+    if (error) {
+      setNotice("Não foi possível revogar agora. Tente novamente.");
+      return;
+    }
+    setAiConsent(false);
+    setNotice("Acesso da IA externa revogado. Registros e simulações locais continuam funcionando.");
   };
 
   const send = async (text = input) => {
@@ -386,6 +503,10 @@ export default function Dashboard() {
       role: message.from === "ai" ? "model" : "user",
       text: message.text
     }));
+    if (!aiConsent) {
+      setMessages((m) => [...m, { from: "ai", text: "Essa pergunta precisa da análise externa do Gemini. Primeiro leia e autorize o processamento no aviso de privacidade do chat. Nenhum dado foi enviado." }]);
+      return;
+    }
     setAiThinking(true);
     try {
       const { data, error } = await supabase.functions.invoke("financial-ai", {
@@ -413,6 +534,63 @@ export default function Dashboard() {
     LocalNotifications.checkPermissions().then((permission) => setNotificationPermission(permission.display));
     return () => actionListener?.remove();
   }, []);
+
+  const evaluateMfaSession = async (session) => {
+    if (!session) {
+      setAuthenticated(false);
+      setMfaChallengeRequired(false);
+      setMfaEnabled(false);
+      return;
+    }
+    const [assurance, factors] = await Promise.all([
+      supabase.auth.mfa.getAuthenticatorAssuranceLevel(),
+      supabase.auth.mfa.listFactors()
+    ]);
+    if (assurance.error || factors.error) {
+      setAuthenticated(false);
+      setAuthError("Não foi possível validar a segurança da sessão.");
+      return;
+    }
+    const verifiedFactor = factors.data?.totp?.find((factor) => factor.status === "verified");
+    setMfaEnabled(Boolean(verifiedFactor));
+    if (verifiedFactor && assurance.data?.currentLevel !== "aal2" && assurance.data?.nextLevel === "aal2") {
+      setMfaFactorId(verifiedFactor.id);
+      setMfaChallengeRequired(true);
+      setAuthenticated(false);
+      return;
+    }
+    setMfaChallengeRequired(false);
+    setAuthenticated(true);
+  };
+
+  const verifyMfaLogin = async (event) => {
+    event.preventDefault();
+    if (!/^\d{6}$/.test(mfaCode)) {
+      setMfaError("Digite o código de 6 números do seu aplicativo autenticador.");
+      return;
+    }
+    setMfaLoading(true);
+    setMfaError("");
+    const challenge = await supabase.auth.mfa.challenge({ factorId: mfaFactorId });
+    if (challenge.error) {
+      setMfaLoading(false);
+      setMfaError("Não foi possível iniciar a verificação. Tente novamente.");
+      return;
+    }
+    const verification = await supabase.auth.mfa.verify({
+      factorId: mfaFactorId,
+      challengeId: challenge.data.id,
+      code: mfaCode
+    });
+    setMfaLoading(false);
+    if (verification.error) {
+      setMfaError("Código inválido ou expirado. Confira o autenticador.");
+      return;
+    }
+    setMfaCode("");
+    const verifiedSession = verification.data?.session || (await supabase.auth.getSession()).data.session;
+    await evaluateMfaSession(verifiedSession);
+  };
 
   useEffect(() => {
     if (!supabase) return;
@@ -468,19 +646,22 @@ export default function Dashboard() {
         if (isWebCallback) window.history.replaceState({}, "", "/");
         return;
       }
-      setAuthenticated(true);
+      const currentSession = await supabase.auth.getSession();
+      await evaluateMfaSession(currentSession.data.session);
       if (isWebCallback) window.history.replaceState({}, "", "/");
     };
 
-    supabase.auth.getSession().then(({ data }) => setAuthenticated(Boolean(data.session)));
+    supabase.auth.getSession().then(({ data }) => evaluateMfaSession(data.session));
     const { data: listener } = supabase.auth.onAuthStateChange((event, session) => {
       if (event === "PASSWORD_RECOVERY") setAuthMode("reset");
       if (event === "SIGNED_OUT") {
         setProfile(null);
         setOnboarded(false);
         setProfileLoaded(false);
+        setMfaChallengeRequired(false);
+        setMfaEnabled(false);
       }
-      setAuthenticated(Boolean(session));
+      window.setTimeout(() => evaluateMfaSession(session), 0);
     });
     let appUrlListener;
     if (Capacitor.isNativePlatform()) {
@@ -641,7 +822,7 @@ export default function Dashboard() {
       setAuthMessage("Conta criada. Confirme o e-mail para entrar com segurança.");
       return;
     }
-    setAuthenticated(true);
+    await evaluateMfaSession(result.data.session);
   };
 
   const updatePassword = async (event) => {
@@ -660,7 +841,8 @@ export default function Dashboard() {
     setNewPassword("");
     setAuthError("");
     setAuthMode("login");
-    setAuthenticated(true);
+    const currentSession = await supabase.auth.getSession();
+    await evaluateMfaSession(currentSession.data.session);
   };
 
   const saveIncomeProfile = async (event) => {
@@ -996,8 +1178,83 @@ export default function Dashboard() {
     setNotice("Perfil atualizado com segurança.");
   };
 
+  const startMfaEnrollment = async () => {
+    if (mfaLoading) return;
+    setMfaLoading(true);
+    setMfaError("");
+    const factors = await supabase.auth.mfa.listFactors();
+    const staleFactors = [...(factors.data?.totp || [])].filter((factor) => factor.status !== "verified");
+    for (const factor of staleFactors) await supabase.auth.mfa.unenroll({ factorId: factor.id }).catch(() => {});
+    const enrollment = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "Konta" });
+    setMfaLoading(false);
+    if (enrollment.error) {
+      setNotice("Não foi possível iniciar a verificação em duas etapas.");
+      return;
+    }
+    setMfaCode("");
+    setMfaEnrollment({ factorId: enrollment.data.id, qrCode: enrollment.data.totp.qr_code, secret: enrollment.data.totp.secret });
+  };
+
+  const confirmMfaEnrollment = async (event) => {
+    event.preventDefault();
+    if (!mfaEnrollment || !/^\d{6}$/.test(mfaCode)) {
+      setMfaError("Digite o código de 6 números do autenticador.");
+      return;
+    }
+    setMfaLoading(true);
+    setMfaError("");
+    const challenge = await supabase.auth.mfa.challenge({ factorId: mfaEnrollment.factorId });
+    const verification = challenge.error ? { error: challenge.error } : await supabase.auth.mfa.verify({
+      factorId: mfaEnrollment.factorId,
+      challengeId: challenge.data.id,
+      code: mfaCode
+    });
+    if (verification.error) {
+      setMfaLoading(false);
+      setMfaError("Código inválido ou expirado. Gere um novo código e tente novamente.");
+      return;
+    }
+    const { data: verifiedUser } = await supabase.auth.getUser();
+    const profileUpdate = verifiedUser.user
+      ? await supabase.from("profiles").update({ mfa_required: true, updated_at: new Date().toISOString() }).eq("user_id", verifiedUser.user.id)
+      : { error: new Error("SESSION_EXPIRED") };
+    setMfaLoading(false);
+    if (profileUpdate.error) {
+      await supabase.auth.mfa.unenroll({ factorId: mfaEnrollment.factorId }).catch(() => {});
+      setNotice("A proteção não pôde ser vinculada aos seus dados e foi cancelada com segurança.");
+      return;
+    }
+    setMfaEnrollment(null);
+    setMfaCode("");
+    setMfaEnabled(true);
+    setProfile((current) => current ? { ...current, mfa_required: true } : current);
+    setNotice("Verificação em duas etapas ativada. Seus dados agora exigem senha e autenticador.");
+  };
+
+  const disableMfa = async () => {
+    if (!window.confirm("Desativar a verificação em duas etapas reduz a proteção da sua conta. Deseja continuar?")) return;
+    setMfaLoading(true);
+    const factors = await supabase.auth.mfa.listFactors();
+    const verifiedFactor = factors.data?.totp?.find((factor) => factor.status === "verified");
+    const { data: currentUser } = await supabase.auth.getUser();
+    const profileUpdate = currentUser.user
+      ? await supabase.from("profiles").update({ mfa_required: false, updated_at: new Date().toISOString() }).eq("user_id", currentUser.user.id)
+      : { error: new Error("SESSION_EXPIRED") };
+    const unenrollment = profileUpdate.error || !verifiedFactor
+      ? { error: profileUpdate.error || new Error("FACTOR_NOT_FOUND") }
+      : await supabase.auth.mfa.unenroll({ factorId: verifiedFactor.id });
+    setMfaLoading(false);
+    if (unenrollment.error) {
+      setNotice("Não foi possível desativar a verificação. A proteção continua ativa.");
+      return;
+    }
+    setMfaEnabled(false);
+    setProfile((current) => current ? { ...current, mfa_required: false } : current);
+    setNotice("Verificação em duas etapas desativada.");
+  };
+
   const logout = async () => {
-    const { error } = await supabase.auth.signOut({ scope: "local" });
+    const { error } = await supabase.auth.signOut({ scope: "global" });
     if (error) { setNotice("Não foi possível sair da conta. Tente novamente."); return; }
     setAuthenticated(false);
     setProfile(null);
@@ -1221,6 +1478,33 @@ export default function Dashboard() {
             <div className="field"><LockKeyhole size={18}/><input type="password" value={newPassword} onChange={e=>setNewPassword(e.target.value)} placeholder="Mínimo de 12 caracteres" autoComplete="new-password"/></div>
             {authError && <div className="auth-error">{authError}</div>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Salvando..." : "Salvar nova senha"}</button>
+          </form>
+        </section>
+      </main>
+    );
+  }
+
+  if (mfaChallengeRequired) {
+    return (
+      <main className="auth-shell">
+        <section className="auth-brand">
+          <div className="auth-brand-inner">
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
+            <span className="auth-kicker"><Fingerprint size={16}/> Segunda etapa de segurança</span>
+            <h1>Confirme que é você.</h1>
+            <p>Sua senha foi aceita. Seus dados continuam bloqueados até a confirmação pelo aplicativo autenticador.</p>
+          </div>
+        </section>
+        <section className="auth-form-wrap">
+          <form className="auth-form" onSubmit={verifyMfaLogin}>
+            <p className="eyebrow">VERIFICAÇÃO EM DUAS ETAPAS</p>
+            <h2>Digite o código temporário</h2>
+            <p className="auth-subtitle">Abra seu autenticador e informe o código de 6 números.</p>
+            <label>Código de segurança</label>
+            <div className="field"><LockKeyhole size={18}/><input inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={mfaCode} onChange={(event)=>setMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000"/></div>
+            {mfaError && <div className="auth-error">{mfaError}</div>}
+            <button className="auth-submit" disabled={mfaLoading}>{mfaLoading ? "Verificando…" : "Liberar meus dados"}</button>
+            <button className="mfa-cancel" type="button" onClick={async()=>{await supabase.auth.signOut({scope:"global"});setMfaChallengeRequired(false);setPublicView(Capacitor.isNativePlatform()?"auth":"landing");}}>Cancelar e sair</button>
           </form>
         </section>
       </main>
@@ -1893,10 +2177,12 @@ export default function Dashboard() {
           {active === "Configurações" && <div className="settings-grid">
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária. HTTPS/TLS protege o tráfego; não oferecemos criptografia ponta a ponta nem criptografia individual de cada campo financeiro neste momento.</p><b>Proteção por usuário ativa</b></div></article>
+            <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA gratuita"}</button></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
-            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth e políticas de acesso por usuário.</p><button onClick={logout}>Sair da conta</button></div></article>
+            <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
+            <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>
             <article className="panel settings-card danger-settings"><Trash2 size={24}/><div><h3>Limpar dados financeiros</h3><p>Apaga contas, movimentações, parcelas, metas, orçamentos, renda, importações e histórico da IA. Seu login e nome são preservados.</p><button onClick={()=>{setClearDataConfirmation("");setClearDataModal(true);}}>Iniciar limpeza</button></div></article>
             <article className="panel settings-card danger-settings delete-account-card"><Trash2 size={24}/><div><h3>Excluir minha conta</h3><p>Remove definitivamente seu login, perfil e todos os dados vinculados. Esta ação não pode ser desfeita.</p><button onClick={()=>{setDeleteAccountConfirmation("");setDeleteAccountPassword("");setDeleteAccountModal(true);}}>Excluir conta do aplicativo</button></div></article>
           </div>}
@@ -1920,6 +2206,22 @@ export default function Dashboard() {
           </div>
           {Capacitor.isNativePlatform() && <button className="auth-submit" onClick={enableNotifications}>{notificationPermission === "granted" ? "Atualizar notificações do aparelho" : "Ativar notificações no aparelho"}</button>}
         </section>
+      </div>}
+
+      {mfaEnrollment && <div className="modal-overlay">
+        <form className="connect-modal mfa-enrollment" onSubmit={confirmMfaEnrollment}>
+          <button type="button" className="modal-close" onClick={async()=>{await supabase.auth.mfa.unenroll({factorId:mfaEnrollment.factorId}).catch(()=>{});setMfaEnrollment(null);setMfaCode("");setMfaError("");}} aria-label="Cancelar configuração"><X size={18}/></button>
+          <div className="modal-icon"><Fingerprint size={23}/></div>
+          <p className="eyebrow">PROTEÇÃO GRATUITA TOTP</p>
+          <h2>Conecte seu autenticador</h2>
+          <p className="modal-copy">Escaneie o QR code com um aplicativo autenticador. Depois digite o código de 6 números para confirmar.</p>
+          <img className="mfa-qr" src={mfaEnrollment.qrCode} alt="QR code para configurar o autenticador"/>
+          <label>Chave manual<input className="mfa-secret" readOnly value={mfaEnrollment.secret}/></label>
+          <label>Código de confirmação<input inputMode="numeric" autoComplete="one-time-code" maxLength="6" value={mfaCode} onChange={(event)=>setMfaCode(event.target.value.replace(/\D/g, "").slice(0, 6))} placeholder="000000"/></label>
+          {mfaError && <div className="auth-error">{mfaError}</div>}
+          <p className="mfa-warning">Guarde a chave em local seguro. Se perder o autenticador e a chave, será necessário recuperar o acesso administrativamente.</p>
+          <button className="auth-submit" disabled={mfaLoading}>{mfaLoading ? "Confirmando…" : "Ativar proteção em duas etapas"}</button>
+        </form>
       </div>}
 
       {clearDataModal && <div className="modal-overlay" onClick={()=>!clearDataSaving && setClearDataModal(false)}>
@@ -1996,6 +2298,12 @@ export default function Dashboard() {
           </div>
           <div className="chat-body">
             <div className="whatsapp-note">Chat seguro dentro do aplicativo</div>
+            {!aiConsent && <div className="ai-consent-card">
+              <b>A IA externa está bloqueada</b>
+              <p>{AI_CONSENT_NOTICE}</p>
+              <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA gratuita" : "Verificando…"}</button>
+              <small>Registrar gastos e fazer simulações simples continuam locais e não precisam dessa autorização.</small>
+            </div>}
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>Agora</small></div>)}
             {aiThinking && <div className="bubble ai typing-bubble">Analisando seus dados com segurança…<small>Agora</small></div>}
             <div className="quick-replies">
