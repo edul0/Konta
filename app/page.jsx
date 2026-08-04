@@ -18,6 +18,7 @@ import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, Res
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
 const WEB_APP_URL = "https://konta-sable.vercel.app";
 const WEB_AUTH_CALLBACK_URL = `${WEB_APP_URL}/auth/callback`;
+const LEGAL_VERSION = "4 de agosto de 2026";
 const AI_POLICY_VERSION = "2026-08-03-v2";
 const AI_CONSENT_NOTICE = "Autorizo a Konta a enviar ao Google Gemini minha pergunta, até 10 mensagens recentes e somente o contexto financeiro necessário: resumos, categorias, valores e, quando indispensáveis, descrições recentes. No plano gratuito, o Google pode usar o conteúdo para melhorar seus produtos. Posso revogar esta autorização quando quiser.";
 const getNativeAuthCallbackUrl = (recovery = false) =>
@@ -144,7 +145,12 @@ export default function Dashboard() {
   const [authError, setAuthError] = useState("");
   const [authMessage, setAuthMessage] = useState("");
   const [authLoading, setAuthLoading] = useState(false);
-  const [publicView, setPublicView] = useState(() => Capacitor.isNativePlatform() ? "auth" : "landing");
+  const [publicView, setPublicView] = useState(() => {
+    if (Capacitor.isNativePlatform()) return "auth";
+    if (window.location.pathname === "/privacidade") return "privacy";
+    if (window.location.pathname === "/termos") return "terms";
+    return "landing";
+  });
   const [hidden, setHidden] = useState(false);
   const [period, setPeriod] = useState("Este mês");
   const [active, setActive] = useState("Início");
@@ -214,6 +220,8 @@ export default function Dashboard() {
   const [insightVisible, setInsightVisible] = useState(true);
   const [privacyScreen, setPrivacyScreen] = useState(false);
   const [iosInstallGuide, setIosInstallGuide] = useState(false);
+  const [legalAccepted, setLegalAccepted] = useState(false);
+  const [legalReturnView, setLegalReturnView] = useState(() => Capacitor.isNativePlatform() ? "auth" : "landing");
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [budgetFormOpen, setBudgetFormOpen] = useState(false);
   const [incomeForm, setIncomeForm] = useState({
@@ -239,6 +247,17 @@ export default function Dashboard() {
       setIosInstallGuide(true);
     }
   }, []);
+
+  useEffect(() => {
+    if (Capacitor.isNativePlatform()) return undefined;
+    const syncPublicRoute = () => {
+      if (window.location.pathname === "/privacidade") setPublicView("privacy");
+      else if (window.location.pathname === "/termos") setPublicView("terms");
+      else if (!authenticated) setPublicView("landing");
+    };
+    window.addEventListener("popstate", syncPublicRoute);
+    return () => window.removeEventListener("popstate", syncPublicRoute);
+  }, [authenticated]);
 
   useEffect(() => {
     const protectWhenHidden = () => setPrivacyScreen(document.visibilityState !== "visible");
@@ -744,6 +763,10 @@ export default function Dashboard() {
 
   const authenticate = async (event) => {
     event.preventDefault();
+    if (authMode === "signup" && !legalAccepted) {
+      setAuthError("Leia e aceite os Termos de Uso e a Política de Privacidade para criar sua conta.");
+      return;
+    }
     const invalidPassword = authMode === "signup" ? password.length < 6 : authMode === "login" ? !password : false;
     if (!email.includes("@") || invalidPassword) {
       setAuthError(authMode === "signup"
@@ -1368,7 +1391,22 @@ export default function Dashboard() {
     setAuthMode(mode);
     setAuthError("");
     setAuthMessage("");
+    if (!Capacitor.isNativePlatform() && window.location.pathname !== "/") window.history.pushState({}, "", "/");
     setPublicView("auth");
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const openLegalPage = (page) => {
+    const path = page === "privacy" ? "/privacidade" : "/termos";
+    if (publicView !== "privacy" && publicView !== "terms") setLegalReturnView(publicView);
+    if (!Capacitor.isNativePlatform()) window.history.pushState({}, "", path);
+    setPublicView(page);
+    window.scrollTo({ top: 0, behavior: "smooth" });
+  };
+
+  const closeLegalPage = () => {
+    if (!Capacitor.isNativePlatform()) window.history.pushState({}, "", "/");
+    setPublicView(legalReturnView);
     window.scrollTo({ top: 0, behavior: "smooth" });
   };
 
@@ -1476,6 +1514,40 @@ export default function Dashboard() {
     );
   }
 
+  if (!authenticated && (publicView === "privacy" || publicView === "terms")) {
+    const privacy = publicView === "privacy";
+    return <main className="legal-shell">
+      <nav className="legal-nav"><button className="lp-brand" onClick={closeLegalPage}><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></button><button className="legal-back" onClick={closeLegalPage}>← Voltar</button></nav>
+      <article className="legal-document">
+        <p className="eyebrow">DOCUMENTO PÚBLICO</p>
+        <h1>{privacy ? "Política de Privacidade" : "Termos de Uso"}</h1>
+        <p className="legal-updated">Versão atualizada em {LEGAL_VERSION}.</p>
+        {privacy ? <>
+          <section><h2>1. Sobre esta política</h2><p>Esta política explica como a Konta trata informações quando você cria uma conta e usa os recursos de organização financeira. A Konta é uma ferramenta de finanças pessoais e não é banco, instituição de pagamento, consultoria de investimentos ou participante do Open Finance.</p></section>
+          <section><h2>2. Dados tratados</h2><p>Tratamos dados de cadastro e autenticação, como e-mail e identificadores técnicos de sessão; perfil escolhido pelo usuário; contas financeiras cadastradas manualmente; transações, categorias, parcelas, assinaturas, metas, orçamentos e informações de renda; preferências do aplicativo; registros técnicos necessários para segurança e funcionamento.</p></section>
+          <section><h2>3. Importação de extratos</h2><p>Arquivos CSV e OFX são processados para extrair e normalizar data, descrição, valor, instituição e conta. O aplicativo não solicita senha bancária. O arquivo original não é mantido pela Konta após o processamento normal no dispositivo; os lançamentos confirmados são armazenados na conta do usuário.</p></section>
+          <section><h2>4. Inteligência artificial</h2><p>O chat usa o Google Gemini somente após consentimento específico. Para responder, a Konta pode enviar ao provedor a pergunta, mensagens recentes e o contexto financeiro estritamente necessário. O conteúdo enviado fica sujeito também aos termos e à política do Google. Não envie senhas, documentos, números completos de cartão ou outros segredos pelo chat.</p></section>
+          <section><h2>5. Finalidades e bases</h2><p>Os dados são usados para autenticar o usuário, entregar os recursos solicitados, sincronizar registros, calcular relatórios e projeções, prevenir abuso, manter segurança e cumprir obrigações legais. O consentimento é usado quando exigido, inclusive para o envio de contexto ao serviço de IA.</p></section>
+          <section><h2>6. Operadores e armazenamento</h2><p>O Supabase fornece autenticação, banco de dados e funções de servidor. A Vercel hospeda a aplicação web. O Google processa as solicitações enviadas ao Gemini. Esses fornecedores podem processar dados fora do Brasil conforme seus contratos e mecanismos legais aplicáveis.</p></section>
+          <section><h2>7. Segurança e limites</h2><p>A comunicação usa HTTPS/TLS e o banco aplica isolamento de registros por usuário. A Konta não afirma oferecer criptografia ponta a ponta nem criptografia individual de todos os campos financeiros. Nenhum sistema é invulnerável; mantenha sua senha protegida e ative a verificação em duas etapas quando disponível.</p></section>
+          <section><h2>8. Retenção, controle e direitos</h2><p>Os registros permanecem enquanto a conta estiver ativa ou pelo prazo necessário às finalidades informadas e obrigações legais. No perfil, você pode corrigir informações, limpar dados e solicitar a exclusão da conta. Também pode revogar o consentimento da IA. Algumas cópias residuais podem permanecer temporariamente em backups técnicos.</p></section>
+          <section><h2>9. Crianças e alterações</h2><p>A Konta não foi projetada para menores de 18 anos. Esta política pode mudar para refletir melhorias, novos fornecedores ou exigências legais; alterações relevantes serão informadas no aplicativo e terão nova data de versão.</p></section>
+        </> : <>
+          <section><h2>1. Aceitação e finalidade</h2><p>Ao criar uma conta, você concorda com estes Termos e com a Política de Privacidade. A Konta oferece ferramentas de registro, importação, organização, relatório, simulação e assistência por inteligência artificial para finanças pessoais.</p></section>
+          <section><h2>2. O que a Konta não é</h2><p>A Konta não movimenta dinheiro, não acessa contas por Open Finance, não armazena senhas bancárias e não substitui orientação contábil, jurídica, tributária ou de investimentos. Cálculos, previsões e respostas da IA são estimativas baseadas nos dados fornecidos pelo usuário.</p></section>
+          <section><h2>3. Conta e segurança</h2><p>Você deve fornecer informações corretas, proteger sua senha, manter acesso ao e-mail cadastrado e comunicar qualquer uso não autorizado. A conta é pessoal e não deve ser compartilhada. Podemos limitar sessões ou acessos quando houver risco de fraude ou abuso.</p></section>
+          <section><h2>4. Responsabilidade pelos dados</h2><p>Você é responsável por revisar lançamentos importados ou criados pelo chat, categorias, saldos, vencimentos e simulações antes de tomar decisões. A Konta pode identificar duplicidades, mas não garante que todo arquivo bancário será interpretado sem erros.</p></section>
+          <section><h2>5. Uso permitido</h2><p>É proibido tentar acessar dados de terceiros, contornar controles de segurança, explorar falhas, sobrecarregar o serviço, usar automação abusiva ou inserir conteúdo ilegal. O acesso pode ser suspenso para proteger usuários e a infraestrutura.</p></section>
+          <section><h2>6. Inteligência artificial</h2><p>As respostas da Konta podem conter imprecisões. A IA não toma decisões nem executa transações bancárias. O usuário deve confirmar valores e consequências. O envio de contexto financeiro ao Gemini depende de consentimento revogável.</p></section>
+          <section><h2>7. Disponibilidade e preço</h2><p>O serviço está em acesso antecipado e atualmente não realiza cobranças. Recursos podem mudar, ficar temporariamente indisponíveis ou receber limites técnicos. Qualquer plano pago futuro será apresentado previamente e dependerá de contratação expressa.</p></section>
+          <section><h2>8. Exclusão e encerramento</h2><p>Você pode limpar seus registros ou excluir a conta pelo perfil. O acesso poderá ser encerrado em caso de violação destes Termos, risco à segurança ou descontinuação do serviço, respeitados os direitos aplicáveis.</p></section>
+          <section><h2>9. Limitação e legislação</h2><p>Na extensão permitida pela lei, a Konta não responde por decisões financeiras tomadas exclusivamente com base em estimativas, falhas de arquivos fornecidos pelo usuário ou indisponibilidade de terceiros. Aplicam-se as leis brasileiras, inclusive o Código de Defesa do Consumidor e a Lei Geral de Proteção de Dados quando cabíveis.</p></section>
+        </>}
+        <div className="legal-actions"><button onClick={()=>openLegalPage(privacy ? "terms" : "privacy")}>{privacy ? "Ler Termos de Uso" : "Ler Política de Privacidade"}</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div>
+      </article>
+    </main>;
+  }
+
   if (!authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
     return <main className="landing-shell landing-premium">
       <nav className="lp-nav">
@@ -1501,7 +1573,7 @@ export default function Dashboard() {
 
       <section className="lp-plan" id="planos"><div><span className="lp-kicker"><i/> ACESSO ANTECIPADO</span><h2>Use agora. Decidiremos os planos com transparência.</h2><p>A Konta ainda não realiza cobranças. Se uma assinatura for criada no futuro, preço e benefícios serão apresentados antes de qualquer contratação.</p></div><aside><span>DISPONÍVEL HOJE</span><h3>Conta pessoal</h3><strong>R$ 0 <small>neste momento</small></strong><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação OFX e CSV</li><li><CheckCircle2 size={16}/> Chat com IA mediante consentimento</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Criar minha conta <ArrowUpRight size={18}/></button><small>Sem cartão. Nenhuma cobrança ativa.</small></aside></section>
       <section className="lp-final"><div className="lp-brand lp-brand-light"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><h2>Seu próximo mês começa<br/>com uma visão mais clara.</h2><p>Comece com o que você já sabe. Organize o restante no seu ritmo.</p><button onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button></section>
-      <footer className="lp-footer"><div className="lp-brand"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
+      <footer className="lp-footer"><div className="lp-brand"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openLegalPage("privacy")}>Privacidade</button><button onClick={()=>openLegalPage("terms")}>Termos</button><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
     </main>;
   }
 
@@ -1593,6 +1665,7 @@ export default function Dashboard() {
             </>}
             {authError && <div className="auth-error">{authError}</div>}
             {authMessage && <div className="auth-message">{authMessage}</div>}
+            {authMode === "signup" && <label className="legal-consent"><input type="checkbox" checked={legalAccepted} onChange={event=>setLegalAccepted(event.target.checked)}/><span>Li e aceito os <button type="button" onClick={()=>openLegalPage("terms")}>Termos de Uso</button> e a <button type="button" onClick={()=>openLegalPage("privacy")}>Política de Privacidade</button>.</span></label>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
             <div className="auth-divider"><span>ou</span></div>
             <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
