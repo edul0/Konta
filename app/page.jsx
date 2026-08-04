@@ -16,6 +16,8 @@ import {
 import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
+const WEB_APP_URL = "https://konta-sable.vercel.app";
+const WEB_AUTH_CALLBACK_URL = `${WEB_APP_URL}/auth/callback`;
 const AI_POLICY_VERSION = "2026-08-03-v2";
 const AI_CONSENT_NOTICE = "Autorizo a Konta a enviar ao Google Gemini minha pergunta, até 10 mensagens recentes e somente o contexto financeiro necessário: resumos, categorias, valores e, quando indispensáveis, descrições recentes. No plano gratuito, o Google pode usar o conteúdo para melhorar seus produtos. Posso revogar esta autorização quando quiser.";
 const getNativeAuthCallbackUrl = (recovery = false) =>
@@ -759,7 +761,7 @@ export default function Dashboard() {
     if (authMode === "recovery") {
       const recoveryRedirect = Capacitor.isNativePlatform()
         ? getNativeAuthCallbackUrl(true)
-        : undefined;
+        : `${WEB_AUTH_CALLBACK_URL}?type=recovery`;
       const { error } = await requestPasswordRecovery(email, recoveryRedirect);
       setAuthLoading(false);
       if (error) setAuthError(error.message);
@@ -773,7 +775,7 @@ export default function Dashboard() {
           password,
           options: Capacitor.isNativePlatform()
             ? { emailRedirectTo: getNativeAuthCallbackUrl() }
-            : undefined
+            : { emailRedirectTo: WEB_AUTH_CALLBACK_URL }
         });
     setAuthLoading(false);
     if (result.error) {

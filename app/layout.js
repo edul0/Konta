@@ -6,7 +6,7 @@ export const metadata = {
   openGraph: {
     title: "Konta — clareza para cuidar do seu dinheiro",
     description: "Sua assistente financeira para entender, planejar e cuidar melhor do seu dinheiro.",
-    images: ["https://nexo-financas-ia.eduardo007brazil.chatgpt.site/og.png"]
+    images: ["https://konta-sable.vercel.app/og.png"]
   }
 };
 

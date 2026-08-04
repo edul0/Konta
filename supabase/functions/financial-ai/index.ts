@@ -4,7 +4,7 @@ import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
 const MODEL = "gemini-3.5-flash";
 const AI_POLICY_VERSION = "2026-08-03-v2";
 const allowedOrigins = new Set([
-  "https://nexo-financas-ia.eduardo007brazil.chatgpt.site",
+  "https://konta-sable.vercel.app",
   "http://localhost",
   "capacitor://localhost"
 ]);
