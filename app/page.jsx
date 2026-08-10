@@ -1918,6 +1918,10 @@ export default function Dashboard() {
   const calculatedCardUsage = (account) => Math.max(0, effectiveTransactions
     .filter((entry) => entry.account_id === account.id)
     .reduce((sum, entry) => sum + (entry.direction === "expense" ? Number(entry.amount) : -Number(entry.amount)), 0));
+  const savingsAccount = liveData.accounts.find((account) => ["savings", "investment"].includes(account.account_type));
+  const savingsSummary = liveData.savingsContributions.find((item) => item.account_id === savingsAccount?.id);
+  const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
+  const recentSavingsTransactions = savingsTransactions.slice(0, 12);
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
     id: entry.id,
     raw: entry,
@@ -2085,7 +2089,7 @@ export default function Dashboard() {
         <div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
         <nav>
           {[
-            ["Início", Home], ["Contas", Wallet], ["Transações", CreditCard],
+            ["Início", Home], ["Contas", Wallet], ["Caixinha", PiggyBank], ["Transações", CreditCard],
             ["Planejamento", Target], ["Orçamento", PiggyBank], ["Relatórios", LayoutGrid], ["Renda", CircleDollarSign]
           ].map(([label, Icon]) => (
             <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
@@ -2229,6 +2233,24 @@ export default function Dashboard() {
               {liveData.accounts.length === 0 && <div className="empty-state wide">Cadastre sua primeira conta acima ou importe um extrato OFX/CSV.</div>}
             </div>
           </>}
+          {active === "Caixinha" && <div className="savings-page">
+            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Acompanhe separadamente o saldo guardado, seus aportes e as movimentações da reserva.</p></div><span className="result-count">{savingsTransactions.length} movimentações recentes</span></div>
+            {!savingsAccount ? <div className="empty-feature"><PiggyBank size={38}/><h2>Crie sua Caixinha</h2><p>Cadastre uma conta do tipo Poupança ou Investimento para acompanhar o dinheiro guardado neste menu.</p><button className="section-action" onClick={()=>setActive("Contas")}><Plus size={16}/>Adicionar em Contas</button></div> : <>
+              <div className="savings-hero">
+                <div><span><PiggyBank size={25}/></span><small>SALDO ATUAL DA CAIXINHA</small><strong>{displayMoney(calculatedAccountBalance(savingsAccount))}</strong><p>{savingsAccount.institution_name} · {savingsAccount.account_label}</p></div>
+                <div className="savings-metrics">
+                  <article><small>Total colocado</small><b>{displayMoney(Number(savingsSummary?.total_contributed || 0))}</b><span>Sem contar juros e rendimentos</span></article>
+                  <article><small>Aportes identificados</small><b>{Number(savingsSummary?.contribution_count || 0)}</b><span>Entradas destinadas à reserva</span></article>
+                  <article><small>Último aporte</small><b>{savingsSummary?.last_contribution_at ? new Date(savingsSummary.last_contribution_at).toLocaleDateString("pt-BR") : "—"}</b><span>Data mais recente identificada</span></article>
+                </div>
+              </div>
+              <section className="panel savings-history">
+                <div className="panel-head"><div><h3>Histórico da Caixinha</h3><p>Entradas e retiradas recentes desta reserva.</p></div><History size={20}/></div>
+                <div>{recentSavingsTransactions.map((entry)=><article key={entry.id}><span className={entry.direction}><ArrowDownLeft size={16}/></span><div><b>{entry.description}</b><small>{entry.category || "Sem categoria"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><strong className={entry.direction === "income" ? "positive" : "negative"}>{entry.direction === "income" ? "+" : "−"}{displayMoney(Number(entry.amount))}</strong></article>)}</div>
+                {recentSavingsTransactions.length === 0 && <div className="empty-state">Ainda não há movimentações vinculadas à Caixinha.</div>}
+              </section>
+            </>}
+          </div>}
           {active === "Transações" && <>
             <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "transfer" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "transfer" ? null : "transfer")}><ArrowUpRight size={16}/>Transferir</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button><button className={`section-action secondary ${transactionTool === "rules" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "rules" ? null : "rules")}><Sparkles size={16}/>Regras automáticas</button></div></div>
             {transactionTool === "entry" && <div className="transaction-tool">{manualEntryPanel}</div>}
