@@ -212,7 +212,7 @@ export default function Dashboard() {
   const [mfaLoading, setMfaLoading] = useState(false);
   const [mfaEnrollment, setMfaEnrollment] = useState(null);
   const [mfaEnabled, setMfaEnabled] = useState(false);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [incomeProfile, setIncomeProfile] = useState(null);
@@ -244,6 +244,10 @@ export default function Dashboard() {
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState(null);
+  const [reconcilingAccount, setReconcilingAccount] = useState(null);
+  const [reconcileBalance, setReconcileBalance] = useState("");
+  const [reconcileNote, setReconcileNote] = useState("");
+  const [reconcileSaving, setReconcileSaving] = useState(false);
   const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
   const [notificationCenter, setNotificationCenter] = useState(false);
@@ -755,7 +759,7 @@ export default function Dashboard() {
       const monthStart = new Date();
       monthStart.setDate(1);
       const budgetMonth = monthStart.toISOString().slice(0, 10);
-      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets] = await Promise.all([
+      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
@@ -765,7 +769,8 @@ export default function Dashboard() {
         supabase.from("installment_plans").select("*").order("created_at", { ascending: false }),
         supabase.from("installments").select("*").order("due_date"),
         supabase.from("profiles").select("*").maybeSingle(),
-        supabase.from("monthly_budgets").select("*").eq("month", budgetMonth).order("category")
+        supabase.from("monthly_budgets").select("*").eq("month", budgetMonth).order("category"),
+        supabase.from("account_reconciliations").select("*").order("reconciled_at", { ascending: false }).limit(50)
       ]);
       const incomeData = income.data;
       const today = new Date();
@@ -807,7 +812,7 @@ export default function Dashboard() {
           imports: imports.data || [],
           plans: plans.data || [],
           installments: installments.data || [],
-          budgets: budgets.data || []
+        budgets: budgets.data || [], reconciliations: reconciliations.data || []
         };
         setLiveData(nextData);
         syncNativeNotifications(nextData).catch(() => {});
@@ -1163,14 +1168,16 @@ export default function Dashboard() {
       institution_name: accountForm.institution.trim(),
       account_label: accountForm.label.trim(),
       account_type: accountForm.type,
-      current_balance: currentBalance,
       credit_limit: accountForm.type === "credit" ? parseBrazilianNumber(accountForm.credit_limit) : null,
       statement_closing_day: accountForm.type === "credit" ? Number(accountForm.closing_day || 1) : null,
       statement_due_day: accountForm.type === "credit" ? Number(accountForm.due_day || 10) : null,
-      balance_updated_at: new Date().toISOString(),
       connection_status: "manual",
       updated_at: new Date().toISOString()
     };
+    if (!editingAccountId) {
+      payload.current_balance = currentBalance;
+      payload.balance_updated_at = new Date().toISOString();
+    }
     const request = editingAccountId
       ? supabase.from("financial_accounts").update(payload).eq("id", editingAccountId)
       : supabase.from("financial_accounts").insert(payload);
@@ -1178,20 +1185,6 @@ export default function Dashboard() {
     setAccountSaving(false);
     if (error) { setNotice("Não foi possível salvar essa conta."); return; }
     const wasEditing = Boolean(editingAccountId);
-    if (wasEditing) {
-      const previousAccount = liveData.accounts.find((account) => account.id === editingAccountId);
-      const previousBalance = previousAccount
-        ? calculateBalances({ accounts: [previousAccount], transactions: liveData.transactions }).total
-        : currentBalance;
-      await supabase.from("account_reconciliations").insert({
-        user_id: userData.user?.id,
-        account_id: editingAccountId,
-        previous_balance: previousBalance,
-        informed_balance: currentBalance,
-        difference: currentBalance - previousBalance,
-        note: "Saldo informado manualmente pelo usuário"
-      });
-    }
     setAccountForm({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
     setEditingAccountId(null);
     setAccountFormOpen(false);
@@ -1211,6 +1204,32 @@ export default function Dashboard() {
     });
     setEditingAccountId(account.id);
     setAccountFormOpen(true);
+  };
+
+  const openReconciliation = (account) => {
+    setReconcilingAccount(account);
+    setReconcileBalance(String(calculatedAccountBalance(account)));
+    setReconcileNote("");
+  };
+
+  const reconcileAccount = async (event) => {
+    event.preventDefault();
+    const informedBalance = parseBrazilianNumber(reconcileBalance);
+    if (!reconcilingAccount || reconcileBalance.trim() === "") {
+      setNotice("Informe o saldo que aparece no banco."); return;
+    }
+    setReconcileSaving(true);
+    const { data, error } = await supabase.rpc("reconcile_financial_account", {
+      p_account_id: reconcilingAccount.id,
+      p_informed_balance: informedBalance,
+      p_note: reconcileNote.trim() || null
+    });
+    setReconcileSaving(false);
+    if (error) { setNotice("Não foi possível conferir esse saldo. Nenhum dado foi alterado."); return; }
+    const result = Array.isArray(data) ? data[0] : data;
+    setReconcilingAccount(null);
+    setDataVersion((version) => version + 1);
+    setNotice(`Saldo conferido. Diferença registrada: ${money(Number(result?.difference || 0))}.`);
   };
 
   const deleteAccount = async (account) => {
@@ -1356,7 +1375,7 @@ export default function Dashboard() {
     const { data, error } = await supabase.rpc("clear_user_financial_data", { p_confirmation: clearDataConfirmation });
     setClearDataSaving(false);
     if (error) { setNotice("Não foi possível limpar os dados. Nada foi removido parcialmente."); return; }
-    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [] });
+    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [] });
     setIncomeProfile(null);
     setIncomeForm({ employment_type: "clt", gross_salary: "", net_salary: "", payday: 5, workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "", return_fare: "", meal_benefit_daily: "", food_benefit_monthly: "", other_benefits_monthly: "" });
     setMessages([{ from: "ai", text: "Seus dados financeiros foram limpos. Quando quiser, posso ajudar você a começar um novo controle." }]);
@@ -2114,7 +2133,7 @@ export default function Dashboard() {
           {active === "Contas" && <>
             <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Consulte seus saldos e abra o formulário somente quando precisar cadastrar ou corrigir uma conta.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.accounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
             {accountFormOpen && <form className="panel account-form" onSubmit={saveAccount}>
-              <div className="panel-head"><div><h3>{editingAccountId ? "Reconciliar conta" : "Adicionar conta"}</h3><p>O saldo informado vira o ponto de partida; novos lançamentos atualizam o valor automaticamente.</p></div><Landmark size={21}/></div>
+              <div className="panel-head"><div><h3>{editingAccountId ? "Editar conta" : "Adicionar conta"}</h3><p>{editingAccountId ? "Altere somente a identificação e as características da conta." : "O saldo informado vira o ponto de partida; novos lançamentos atualizam o valor automaticamente."}</p></div><Landmark size={21}/></div>
               <div className="account-form-fields">
                 <label>Instituição<input value={accountForm.institution} onChange={(event)=>setAccountForm({...accountForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
                 <label>Nome da conta<input value={accountForm.label} onChange={(event)=>setAccountForm({...accountForm,label:event.target.value})} placeholder="Ex.: Conta principal"/></label>
@@ -2123,18 +2142,19 @@ export default function Dashboard() {
                   <label>Limite do cartão<input inputMode="decimal" value={accountForm.credit_limit} onChange={(event)=>setAccountForm({...accountForm,credit_limit:event.target.value})} placeholder="0,00"/></label>
                   <label>Dia do fechamento<input type="number" min="1" max="31" value={accountForm.closing_day} onChange={(event)=>setAccountForm({...accountForm,closing_day:event.target.value})} placeholder="3"/></label>
                   <label>Dia do vencimento<input type="number" min="1" max="31" value={accountForm.due_day} onChange={(event)=>setAccountForm({...accountForm,due_day:event.target.value})} placeholder="10"/></label>
-                </> : <label>Saldo atual (R$)<input inputMode="decimal" value={accountForm.balance} onChange={(event)=>setAccountForm({...accountForm,balance:event.target.value})} placeholder="0,00"/> </label>}
-                <button className="auth-submit import-button" disabled={accountSaving}>{accountSaving ? "Salvando..." : editingAccountId ? "Atualizar saldo" : "Criar conta"}</button>
+                </> : !editingAccountId && <label>Saldo inicial (R$)<input inputMode="decimal" value={accountForm.balance} onChange={(event)=>setAccountForm({...accountForm,balance:event.target.value})} placeholder="0,00"/> </label>}
+                <button className="auth-submit import-button" disabled={accountSaving}>{accountSaving ? "Salvando..." : editingAccountId ? "Salvar alterações" : "Criar conta"}</button>
                 <button type="button" className="secondary-form-button" onClick={()=>{setEditingAccountId(null);setAccountFormOpen(false);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});}}>Cancelar</button>
               </div>
             </form>}
             <div className="account-grid">
-              {liveData.accounts.map(account => <article className="account-card" key={account.id}>
+              {liveData.accounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
                 <span>{account.account_type === "credit" ? <CreditCard size={20}/> : <Wallet size={20}/>}</span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{account.account_type === "credit" ? displayMoney(calculatedCardUsage(account)) : displayMoney(calculatedAccountBalance(account))}</strong>
                 {account.account_type === "credit" && <small>Fatura usada · limite {displayMoney(Number(account.credit_limit || 0))}</small>}
+                {account.account_type !== "credit" && <small>{lastReconciliation ? `Conferido em ${new Date(lastReconciliation.reconciled_at).toLocaleDateString("pt-BR")} · diferença ${displayMoney(Number(lastReconciliation.difference))}` : "Saldo ainda não conferido"}</small>}
                 <em>{account.connection_status === "manual" ? "manual" : account.connection_status}</em>
-                <div className="account-actions"><button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
-              </article>)}
+                <div className="account-actions">{account.account_type !== "credit" && <button onClick={()=>openReconciliation(account)} aria-label={`Conferir saldo de ${account.account_label}`} title="Conferir saldo"><CheckCircle2 size={14}/></button>}<button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
+              </article>})}
               {liveData.accounts.length === 0 && <div className="empty-state wide">Cadastre sua primeira conta acima ou importe um extrato OFX/CSV.</div>}
             </div>
           </>}
@@ -2368,6 +2388,21 @@ export default function Dashboard() {
       </section>
 
       <button className="floating-chat" onClick={() => setChat(true)} aria-label="Abrir assistente"><MessageCircle size={24}/></button>
+
+      {reconcilingAccount && <div className="modal-overlay" onClick={()=>!reconcileSaving && setReconcilingAccount(null)}>
+        <form className="connect-modal reconciliation-modal" onSubmit={reconcileAccount} onClick={(event)=>event.stopPropagation()}>
+          <button type="button" className="modal-close" disabled={reconcileSaving} onClick={()=>setReconcilingAccount(null)} aria-label="Fechar conciliação"><X size={18}/></button>
+          <div className="modal-icon"><CheckCircle2 size={23}/></div>
+          <p className="eyebrow">CONFERÊNCIA DE SALDO</p>
+          <h2>{reconcilingAccount.account_label}</h2>
+          <p className="modal-copy">Compare o valor calculado pela Konta com o saldo que aparece no banco. A diferença ficará registrada; nenhum lançamento artificial será criado.</p>
+          <div className="reconciliation-current"><span><small>Saldo calculado</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
+          <label>Saldo exibido no banco<input inputMode="decimal" value={reconcileBalance} onChange={(event)=>setReconcileBalance(event.target.value)} placeholder="0,00"/></label>
+          <label>Observação opcional<input value={reconcileNote} maxLength="240" onChange={(event)=>setReconcileNote(event.target.value)} placeholder="Ex.: conferido pelo aplicativo do banco"/></label>
+          <button className="auth-submit" disabled={reconcileSaving}>{reconcileSaving ? "Conferindo…" : "Confirmar saldo e registrar diferença"}</button>
+          <small className="secure-caption"><ShieldCheck size={12}/> Saldo e histórico são gravados juntos ou a operação é cancelada.</small>
+        </form>
+      </div>}
 
       {notificationCenter && <div className="modal-overlay" onClick={()=>setNotificationCenter(false)}>
         <section className="connect-modal notification-center" onClick={(event)=>event.stopPropagation()}>
