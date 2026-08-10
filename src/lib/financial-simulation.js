@@ -6,7 +6,8 @@ export function calculateBalances(data) {
   const accountsBalance = assetAccounts.reduce((sum, account) => {
     const baseline = account.balance_updated_at ? new Date(account.balance_updated_at).getTime() : null;
     const movement = transactions.filter((entry) =>
-      entry.account_id === account.id && (!baseline || new Date(entry.occurred_at).getTime() > baseline)
+      entry.account_id === account.id
+      && (!baseline || new Date(entry.created_at || entry.occurred_at).getTime() > baseline)
     ).reduce((entrySum, entry) =>
       entrySum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
     return sum + Number(account.current_balance || 0) + movement;

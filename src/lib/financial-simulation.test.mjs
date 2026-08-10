@@ -31,6 +31,17 @@ test("não duplica movimentações sem conta no patrimônio conciliado", () => {
   assert.equal(result.total, 582.39);
 });
 
+test("não soma novamente lançamentos que já existiam na conciliação", () => {
+  const result = calculateBalances({
+    accounts: [{ id: "a", account_type: "checking", current_balance: 582.39, balance_updated_at: "2026-08-10T10:51:00Z" }],
+    transactions: [{
+      account_id: "a", direction: "expense", amount: 110.62, status: "settled", pending: false,
+      occurred_at: "2026-08-10T12:00:00Z", created_at: "2026-08-10T10:40:00Z"
+    }]
+  });
+  assert.equal(result.total, 582.39);
+});
+
 test("simula parcelas e compromissos sem descontar a compra inteira no primeiro mês", () => {
   const result = simulatePurchase({ currentBalance: 2000, purchaseAmount: 1200, installments: 6, pendingCommitments: 500 });
   assert.equal(result.installmentAmount, 200);
