@@ -5,6 +5,7 @@
   "scripts": {
     "dev": "vite",
     "build": "vite build",
+    "test": "node --test src/lib/*.test.mjs",
     "test:bank-import": "node --test src/lib/bank-import.test.mjs",
     "start": "vite preview"
   },
