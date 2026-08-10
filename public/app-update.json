@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.8",
-  "versionCode": 8,
-  "minimumVersionCode": 7,
+  "versionName": "1.0.0-beta.9",
+  "versionCode": 9,
+  "minimumVersionCode": 8,
   "mandatory": false,
-  "title": "Konta Beta 8 disponível",
-  "message": "Atualize normalmente por cima da Beta 7. Esta versão adiciona planejamento inteligente de orçamento e corrige o download no Android.",
+  "title": "Konta Beta 9 disponível",
+  "message": "Atualize normalmente por cima da Beta 8. Esta versão adiciona faturas reais de cartão e simplifica a tela Mais.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "a3f205769ecd0423f1b3998e8640a3ebe3033dd0bc773a504cf9a7948dd2784a",
-  "publishedAt": "2026-08-10T10:30:00-03:00",
+  "sha256": "7d001f9557b51821a1f3b0f9c407f3221e9a77f24799fd535413c0aa84659329",
+  "publishedAt": "2026-08-10T14:30:00-03:00",
   "releaseNotes": [
-    "Sugestões de limites por categoria usando seus três meses anteriores.",
-    "Margem de segurança e nível de confiança antes de aplicar.",
-    "Cópia rápida do planejamento do mês anterior.",
-    "Confirmação obrigatória antes de alterar qualquer limite.",
-    "Download de atualizações corrigido para iniciar corretamente no Android."
+    "Fatura atual e próxima separadas pelas datas de fechamento e vencimento.",
+    "Compras, limite utilizado e limite disponível calculados com dados reais.",
+    "Pagamento total ou parcial debitado da conta escolhida.",
+    "Pagamento protegido no banco e sem duplicar gastos nos relatórios.",
+    "Tela Mais simplificada, sem títulos repetidos."
   ]
 }

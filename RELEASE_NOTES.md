@@ -1,3 +1,20 @@
+# Konta 1.0.0 Beta 9
+
+## Novidades
+
+- Fatura atual e próxima calculadas pelas datas de fechamento e vencimento do cartão.
+- Lista real de compras, limite utilizado e limite disponível.
+- Pagamento total ou parcial da fatura usando a conta bancária escolhida.
+- Pagamento registrado de forma atômica e protegido por autenticação no banco.
+- Pagamentos de cartão não duplicam despesas nos relatórios e no fluxo de caixa.
+- Tela Mais simplificada, com títulos claros e sem repetições.
+
+## Atualização
+
+A Beta 9 usa a mesma assinatura definitiva da Beta 8 e pode ser instalada normalmente por cima dela. Não é necessário desinstalar o aplicativo.
+
+---
+
 # Konta 1.0.0 Beta 8
 
 ## Novidades
