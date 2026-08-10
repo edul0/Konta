@@ -1,19 +1,18 @@
 {
-  "versionName": "1.0.0-beta.7",
-  "versionCode": 7,
-  "minimumVersionCode": 6,
+  "versionName": "1.0.0-beta.8",
+  "versionCode": 8,
+  "minimumVersionCode": 7,
   "mandatory": false,
-  "title": "Konta Beta 7 disponível",
-  "message": "A Beta 7 inicia a assinatura definitiva do app. Quem usa a Beta 6 precisa desinstalar a versão antiga e instalar este APK uma única vez. Os dados sincronizados voltam após o login.",
+  "title": "Konta Beta 8 disponível",
+  "message": "Atualize normalmente por cima da Beta 7. Esta versão adiciona planejamento inteligente de orçamento e corrige o download no Android.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "dbc4b4bab0bc3065dfb3ab1f77405b4d7c814527b3a1cf9901a3edb814878bf7",
-  "publishedAt": "2026-08-10T08:45:00-03:00",
+  "sha256": "a3f205769ecd0423f1b3998e8640a3ebe3033dd0bc773a504cf9a7948dd2784a",
+  "publishedAt": "2026-08-10T10:30:00-03:00",
   "releaseNotes": [
-    "Detecção de assinaturas e gastos mensais baseada no histórico real.",
-    "Previsão de saldo para seis meses considerando renda, parcelas e recorrências.",
-    "Diagnóstico explicável de saúde financeira e diferenças de conciliação.",
-    "Aprendizado automático quando você corrige uma categoria.",
-    "Importação com identificação do banco, alertas e histórico detalhado.",
-    "APK assinado com chave exclusiva e monitoramento técnico sem dados financeiros."
+    "Sugestões de limites por categoria usando seus três meses anteriores.",
+    "Margem de segurança e nível de confiança antes de aplicar.",
+    "Cópia rápida do planejamento do mês anterior.",
+    "Confirmação obrigatória antes de alterar qualquer limite.",
+    "Download de atualizações corrigido para iniciar corretamente no Android."
   ]
 }

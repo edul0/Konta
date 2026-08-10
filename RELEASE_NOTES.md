@@ -1,3 +1,19 @@
+# Konta 1.0.0 Beta 8
+
+## Novidades
+
+- Sugestões de limites mensais calculadas pelo histórico real dos três meses anteriores.
+- Média por categoria com margem de segurança de 10% e nível de confiança.
+- Aplicação individual ou conjunta das sugestões, sempre após revisão.
+- Cópia dos limites do mês anterior para o mês atual.
+- Download do APK corrigido para iniciar corretamente no Android.
+
+## Atualização
+
+A Beta 8 usa a mesma assinatura definitiva da Beta 7 e pode ser instalada normalmente por cima dela. Não é necessário desinstalar o aplicativo.
+
+---
+
 # Konta 1.0.0 Beta 7
 
 ## Novidades

@@ -1,13 +1,12 @@
 export const CURRENT_RELEASE = {
-  versionName: "1.0.0-beta.7",
-  versionCode: 7,
-  title: "Mais inteligência para planejar e conferir",
+  versionName: "1.0.0-beta.8",
+  versionCode: 8,
+  title: "Orçamento inteligente e atualização confiável",
   releaseNotes: [
-    "Detecção de assinaturas e gastos mensais baseada no histórico real.",
-    "Previsão de saldo para seis meses considerando renda, parcelas e recorrências.",
-    "Diagnóstico explicável de saúde financeira e diferenças de conciliação.",
-    "Aprendizado automático quando você corrige uma categoria.",
-    "Importação com perfil do banco, alertas e histórico detalhado.",
-    "APK release com assinatura exclusiva, ofuscação e monitoramento técnico sem dados financeiros."
+    "Sugestões de limites por categoria usando seus três meses anteriores.",
+    "Margem de segurança e nível de confiança antes de aplicar cada sugestão.",
+    "Cópia rápida do planejamento do mês anterior.",
+    "Confirmação obrigatória antes de alterar qualquer limite.",
+    "Download de atualizações corrigido para iniciar corretamente no Android."
   ]
 };
