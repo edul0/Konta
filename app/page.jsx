@@ -1922,6 +1922,12 @@ export default function Dashboard() {
   const savingsSummary = liveData.savingsContributions.find((item) => item.account_id === savingsAccount?.id);
   const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
   const recentSavingsTransactions = savingsTransactions.slice(0, 12);
+  const secondarySections = ["Contas", "Orçamento", "Relatórios", "Renda", "Configurações"];
+  const openTransactionWorkspace = (tool, direction) => {
+    if (direction) setManualEntry((entry) => ({ ...entry, direction }));
+    setTransactionTool(tool);
+    setActive("Transações");
+  };
   const recentEntries = liveData.transactions.slice(0, 4).map((entry) => ({
     id: entry.id,
     raw: entry,
@@ -2089,13 +2095,14 @@ export default function Dashboard() {
         <div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
         <nav>
           {[
-            ["Início", Home], ["Contas", Wallet], ["Caixinha", PiggyBank], ["Transações", CreditCard],
-            ["Planejamento", Target], ["Orçamento", PiggyBank], ["Relatórios", LayoutGrid], ["Renda", CircleDollarSign]
-          ].map(([label, Icon]) => (
-            <button key={label} className={active === label ? "nav-item active" : "nav-item"} onClick={() => setActive(label)}>
+            ["Início", "Início", Home], ["Transações", "Movimentações", CreditCard],
+            ["Caixinha", "Caixinha", PiggyBank], ["Planejamento", "Planejar", Target]
+          ].map(([target, label, Icon]) => (
+            <button key={target} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
               <Icon size={19}/><span>{label}</span>
             </button>
           ))}
+          <button className={active === "Mais" || secondarySections.includes(active) ? "nav-item active" : "nav-item"} onClick={()=>setActive("Mais")}><MoreHorizontal size={19}/><span>Mais</span></button>
         </nav>
         <div className="sidebar-spacer"/>
         <div className="ai-card">
@@ -2104,7 +2111,6 @@ export default function Dashboard() {
           <p>Sua parceira financeira: clara, atenta e sem julgamentos.</p>
           <button onClick={() => setChat(true)}>Conversar agora <ChevronRight size={15}/></button>
         </div>
-        <button className={active === "Configurações" ? "nav-item active" : "nav-item"} onClick={() => setActive("Configurações")}><Settings size={19}/><span>Configurações</span></button>
         <div className="profile">
           <div className="avatar">{initials}</div>
           <div><b>{displayName}</b><small>Conta pessoal</small></div>
@@ -2120,14 +2126,20 @@ export default function Dashboard() {
             <button className="icon-btn mobile-settings" onClick={()=>setActive("Configurações")} aria-label="Abrir configurações"><Settings size={19}/></button>
             <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
             <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
-            <button className="connect" onClick={() => setActive("Renda")}><CircleDollarSign size={18}/> Configurar renda</button>
+            <button className="connect" onClick={() => openTransactionWorkspace("entry", "expense")}><Plus size={18}/> Novo lançamento</button>
           </div>
         </header>
 
         {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
         <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · acesso individual</span><b>Seus dados sob controle</b></div>
-        {manualEntryPanel}
+        <section className="home-quick-actions" aria-label="Ações rápidas">
+          <button onClick={()=>openTransactionWorkspace("entry","expense")}><span className="expense"><ArrowUpRight size={19}/></span><b>Registrar gasto</b><small>Dinheiro que saiu</small></button>
+          <button onClick={()=>openTransactionWorkspace("entry","income")}><span className="income"><ArrowDownLeft size={19}/></span><b>Registrar entrada</b><small>Dinheiro que entrou</small></button>
+          <button onClick={()=>openTransactionWorkspace("transfer")}><span><ArrowUpRight size={19}/></span><b>Transferir</b><small>Entre suas contas</small></button>
+          <button onClick={()=>openTransactionWorkspace("import")}><span><FileUp size={19}/></span><b>Importar extrato</b><small>OFX ou CSV</small></button>
+          <button onClick={()=>setChat(true)}><span><MessageCircle size={19}/></span><b>Falar com a Konta</b><small>Registre ou pergunte</small></button>
+        </section>
         <div className="balance-card">
           <div>
             <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
@@ -2473,6 +2485,18 @@ export default function Dashboard() {
               <article className="income-summary"><small>Parte estimada da empresa</small><strong>{displayMoney(employerTransportShare)}</strong><span>Valor que excede sua participação</span></article>
               <article className="income-summary"><small>Benefícios previstos</small><strong>{displayMoney(totalBenefits)}</strong><span>VT, VR, VA e outros benefícios cadastrados</span></article>
               <p className="legal-note">Estimativa informativa. Regras de convenções coletivas e da sua empresa podem ser mais favoráveis.</p>
+            </div>
+          </div>}
+          {active === "Mais" && <div className="more-page">
+            <div className="section-toolbar"><div><h2>Mais recursos</h2><p>Ferramentas usadas com menos frequência ficam reunidas aqui para manter o dia a dia simples.</p></div></div>
+            <div className="more-grid">
+              {[
+                ["Contas", Wallet, "Contas e cartões", "Saldos, bancos, cartões e conferência."],
+                ["Orçamento", PiggyBank, "Orçamento", "Limites mensais por categoria."],
+                ["Relatórios", LayoutGrid, "Relatórios", "Gráficos e análise dos seus gastos."],
+                ["Renda", CircleDollarSign, "Renda e benefícios", "Salário, vale-transporte e benefícios."],
+                ["Configurações", Settings, "Configurações", "Perfil, segurança, aparência e seus dados."]
+              ].map(([target,Icon,title,description])=><button key={target} onClick={()=>setActive(target)}><span><Icon size={22}/></span><div><b>{title}</b><small>{description}</small></div><ChevronRight size={18}/></button>)}
             </div>
           </div>}
           {active === "Configurações" && <div className="settings-grid">
