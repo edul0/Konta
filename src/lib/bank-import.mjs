@@ -121,3 +121,14 @@ function parseOfx(text) {
 export function parseBankFile(text, extension, institution = "") {
   return extension === "ofx" ? parseOfx(text) : parseCsv(text, institution);
 }
+
+export function summarizeBankImport(rows) {
+  const summary = rows.reduce((result, row) => {
+    const amount = Number(row.signed || 0);
+    if (amount > 0) { result.incomingCount += 1; result.incomingTotal += amount; }
+    if (amount < 0) { result.outgoingCount += 1; result.outgoingTotal += Math.abs(amount); }
+    return result;
+  }, { incomingCount: 0, outgoingCount: 0, incomingTotal: 0, outgoingTotal: 0 });
+  const dates = rows.map((row) => row.date).filter(Boolean).sort();
+  return { ...summary, total: rows.length, firstDate: dates[0] || null, lastDate: dates.at(-1) || null };
+}

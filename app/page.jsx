@@ -3,7 +3,7 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
-import { decodeBankFile, parseBankFile } from "../src/lib/bank-import.mjs";
+import { decodeBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import {
@@ -180,6 +180,7 @@ export default function Dashboard() {
   const [importing, setImporting] = useState(false);
   const [organizingImports, setOrganizingImports] = useState(false);
   const [importForm, setImportForm] = useState({ institution: "", account: "", file: null });
+  const [importPreview, setImportPreview] = useState(null);
   const [installmentSaving, setInstallmentSaving] = useState(false);
   const [installmentPaymentSaving, setInstallmentPaymentSaving] = useState(null);
   const [manualEntrySaving, setManualEntrySaving] = useState(false);
@@ -1354,6 +1355,11 @@ export default function Dashboard() {
       const fingerprint = [...new Uint8Array(digest)].map((byte) => byte.toString(16).padStart(2, "0")).join("");
       const rows = parseBankFile(text, extension, importForm.institution);
       if (!rows.length) throw new Error("Não encontrei data, descrição e valor válidos no arquivo.");
+      if (!importPreview) {
+        setImportPreview({ rows, fingerprint, extension, summary: summarizeBankImport(rows) });
+        setNotice("Prévia pronta. Confira entradas, saídas e datas antes de confirmar.");
+        return;
+      }
       const { data: userData } = await supabase.auth.getUser();
       const user = userData.user;
       if (!user) throw new Error("Sua sessão expirou. Entre novamente.");
@@ -1390,6 +1396,7 @@ export default function Dashboard() {
       const organized = await supabase.rpc("organize_imported_bank_transfers");
       const organizedPairs = organized.error ? 0 : Number(organized.data || 0);
       setImportForm({ institution: "", account: "", file: null });
+      setImportPreview(null);
       setTransactionTool(null);
       setDataVersion((version) => version + 1);
       setNotice(`${importedRows} movimentações importadas${skippedRows ? ` e ${skippedRows} duplicadas ignoradas` : ""}${organizedPairs ? `; ${organizedPairs} transferências entre contas foram organizadas` : ""}. O arquivo original não foi armazenado.`);
@@ -2077,11 +2084,17 @@ export default function Dashboard() {
             {transactionTool === "import" && <form className="panel import-panel transaction-tool" onSubmit={importBankStatement}>
               <div className="panel-head"><div><h3>Importar extrato bancário</h3><p>OFX ou CSV processado no aparelho. O arquivo original não é enviado nem armazenado.</p></div><FileUp size={21}/></div>
               <div className="import-fields">
-                <label>Banco<input value={importForm.institution} onChange={(event)=>setImportForm({...importForm,institution:event.target.value})} placeholder="Ex.: Nubank"/></label>
-                <label>Nome da conta<input value={importForm.account} onChange={(event)=>setImportForm({...importForm,account:event.target.value})} placeholder="Ex.: Conta principal"/></label>
-                <label className="file-field">Arquivo OFX/CSV<input type="file" accept=".ofx,.csv,text/csv,application/x-ofx" onChange={(event)=>setImportForm({...importForm,file:event.target.files?.[0] || null})}/><span>{importForm.file?.name || "Selecionar arquivo"}</span></label>
-                <button className="auth-submit import-button" disabled={importing}>{importing ? "Importando..." : "Importar com segurança"}</button>
+                <label>Banco<input value={importForm.institution} onChange={(event)=>{setImportPreview(null);setImportForm({...importForm,institution:event.target.value})}} placeholder="Ex.: Nubank"/></label>
+                <label>Nome da conta<input value={importForm.account} onChange={(event)=>{setImportPreview(null);setImportForm({...importForm,account:event.target.value})}} placeholder="Ex.: Conta principal"/></label>
+                <label className="file-field">Arquivo OFX/CSV<input type="file" accept=".ofx,.csv,text/csv,application/x-ofx" onChange={(event)=>{setImportPreview(null);setImportForm({...importForm,file:event.target.files?.[0] || null})}}/><span>{importForm.file?.name || "Selecionar arquivo"}</span></label>
+                <button className="auth-submit import-button" disabled={importing}>{importing ? "Processando..." : importPreview ? "Confirmar e importar" : "Revisar extrato"}</button>
               </div>
+              {importPreview && <section className="import-preview" aria-label="Prévia do extrato">
+                <div className="import-preview-head"><div><b>Nada foi salvo ainda</b><small>{importPreview.summary.total} movimentações · {new Date(importPreview.summary.firstDate).toLocaleDateString("pt-BR")} a {new Date(importPreview.summary.lastDate).toLocaleDateString("pt-BR")}</small></div><button type="button" onClick={()=>setImportPreview(null)}>Cancelar prévia</button></div>
+                <div className="import-preview-summary"><span className="income"><small>Entradas ({importPreview.summary.incomingCount})</small><strong>{money(importPreview.summary.incomingTotal)}</strong></span><span className="expense"><small>Saídas ({importPreview.summary.outgoingCount})</small><strong>{money(importPreview.summary.outgoingTotal)}</strong></span></div>
+                <div className="import-preview-list">{importPreview.rows.slice(0, 8).map((row, index)=><div key={`${row.ref}-${index}`}><span><b>{row.description}</b><small>{new Date(row.date).toLocaleDateString("pt-BR")}</small></span><strong className={row.signed > 0 ? "positive" : "negative"}>{row.signed > 0 ? "+" : "−"}{money(Math.abs(row.signed))}</strong></div>)}</div>
+                {importPreview.rows.length > 8 && <small className="privacy-line">Mais {importPreview.rows.length - 8} movimentações serão importadas após a confirmação.</small>}
+              </section>}
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
               <button type="button" className="organize-imports" disabled={organizingImports} onClick={organizeImportedTransfers}>{organizingImports ? "Revisando extratos..." : "Organizar transferências já importadas"}</button>
             </form>}

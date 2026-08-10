@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeBankFile, parseBankFile } from "./bank-import.mjs";
+import { decodeBankFile, parseBankFile, summarizeBankImport } from "./bank-import.mjs";
 
 test("importa CSV de conta do Nubank", () => {
   const csv = "Data,Valor,Identificador,Descrição\n2026-08-01,-25.50,abc,Lanche\n2026-08-02,3200.00,def,Salário";
@@ -32,4 +32,16 @@ test("importa OFX com tags fechadas", () => {
   const ofx = "<BANKTRANLIST><STMTTRN><DTPOSTED>20260801120000<TRNAMT>-42.90<FITID>1<NAME>Compra</STMTTRN></BANKTRANLIST>";
   const rows = parseBankFile(ofx, "ofx", "Nubank");
   assert.equal(rows[0].signed, -42.9);
+});
+
+test("resume entradas, saídas e intervalo antes da importação", () => {
+  const summary = summarizeBankImport([
+    { signed: 2500, date: "2026-08-01T12:00:00.000Z" },
+    { signed: -25, date: "2026-08-03T12:00:00.000Z" },
+    { signed: -75, date: "2026-08-02T12:00:00.000Z" }
+  ]);
+  assert.deepEqual(summary, {
+    total: 3, incomingCount: 1, outgoingCount: 2, incomingTotal: 2500, outgoingTotal: 100,
+    firstDate: "2026-08-01T12:00:00.000Z", lastDate: "2026-08-03T12:00:00.000Z"
+  });
 });
