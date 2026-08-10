@@ -7,6 +7,7 @@ import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } f
 import { categoryForDescription } from "../src/lib/category-rules.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
+import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
 import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant, suggestMonthlyBudgets } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -255,6 +256,10 @@ export default function Dashboard() {
   const [reconcileBalance, setReconcileBalance] = useState("");
   const [reconcileNote, setReconcileNote] = useState("");
   const [reconcileSaving, setReconcileSaving] = useState(false);
+  const [selectedCard, setSelectedCard] = useState(null);
+  const [cardPaymentAccountId, setCardPaymentAccountId] = useState("");
+  const [cardPaymentAmount, setCardPaymentAmount] = useState("");
+  const [cardPaymentSaving, setCardPaymentSaving] = useState(false);
   const [accountForm, setAccountForm] = useState({ institution: "", label: "", type: "checking", balance: "", credit_limit: "", closing_day: "", due_day: "" });
   const [recurringAccountId, setRecurringAccountId] = useState("");
   const [notificationCenter, setNotificationCenter] = useState(false);
@@ -772,7 +777,7 @@ export default function Dashboard() {
       const budgetMonth = monthStart.toISOString().slice(0, 10);
       const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations, rules, savingsContributions] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
-        supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
+        supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(1000),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
         supabase.from("recurring_obligations").select("*").eq("status", "active").order("next_due_date"),
         supabase.from("income_profiles").select("*").maybeSingle(),
@@ -1253,6 +1258,36 @@ export default function Dashboard() {
     if (!data?.length) { setNotice("O mês anterior não possui limites para copiar."); return; }
     if (!window.confirm(`Copiar ${data.length} limite(s) do mês anterior? Categorias iguais serão atualizadas.`)) return;
     await upsertBudgetRows(data.map((item) => ({ category: item.category, limit: Number(item.limit_amount) })), "Planejamento do mês anterior copiado.");
+  };
+
+  const openCardStatement = (card) => {
+    const summary = buildCreditCardSummary(card, liveData.transactions, new Date());
+    const firstBankAccount = liveData.accounts.find((account) => account.account_type !== "credit");
+    setSelectedCard(card);
+    setCardPaymentAccountId(firstBankAccount?.id || "");
+    setCardPaymentAmount(summary.current.remaining ? String(summary.current.remaining.toFixed(2)).replace(".", ",") : "");
+  };
+
+  const payCardStatement = async (event) => {
+    event.preventDefault();
+    if (!selectedCardSummary || !cardPaymentAccountId) { setNotice("Escolha a conta usada no pagamento."); return; }
+    const amount = parseBrazilianNumber(cardPaymentAmount);
+    if (amount <= 0 || amount > selectedCardSummary.current.remaining) {
+      setNotice("Informe um valor maior que zero e não superior ao saldo da fatura.");
+      return;
+    }
+    setCardPaymentSaving(true);
+    const { error } = await supabase.rpc("pay_credit_card_statement", {
+      p_card_account_id: selectedCard.id,
+      p_bank_account_id: cardPaymentAccountId,
+      p_amount: amount,
+      p_statement_close: selectedCardSummary.current.close.toISOString().slice(0, 10)
+    });
+    setCardPaymentSaving(false);
+    if (error) { setNotice("Não foi possível registrar o pagamento da fatura."); return; }
+    setDataVersion((version) => version + 1);
+    setCardPaymentAmount("");
+    setNotice("Pagamento registrado sem duplicar suas despesas.");
   };
 
   const saveAccount = async (event) => {
@@ -2003,7 +2038,7 @@ export default function Dashboard() {
   const effectiveTransactions = liveData.transactions.filter((entry) =>
     entry.status !== "cancelled" && entry.status !== "pending" && !entry.pending
   );
-  const cashFlowTransactions = effectiveTransactions.filter((entry) => entry.movement_type !== "transfer");
+  const cashFlowTransactions = effectiveTransactions.filter((entry) => !["transfer", "card_payment"].includes(entry.movement_type));
   const monthEntries = cashFlowTransactions.filter((entry) => {
     const date = new Date(entry.occurred_at);
     return date.getMonth() === now.getMonth() && date.getFullYear() === now.getFullYear();
@@ -2012,9 +2047,8 @@ export default function Dashboard() {
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
   const { accountsBalance, unassignedBalance, total: balance } = calculateBalances(liveData);
   const calculatedAccountBalance = (account) => calculateBalances({ accounts: [account], transactions: liveData.transactions }).total;
-  const calculatedCardUsage = (account) => Math.max(0, effectiveTransactions
-    .filter((entry) => entry.account_id === account.id)
-    .reduce((sum, entry) => sum + (entry.direction === "expense" ? Number(entry.amount) : -Number(entry.amount)), 0));
+  const calculatedCardUsage = (account) => buildCreditCardSummary(account, liveData.transactions, now).usedLimit;
+  const selectedCardSummary = selectedCard ? buildCreditCardSummary(selectedCard, liveData.transactions, now) : null;
   const savingsAccount = liveData.accounts.find((account) => ["savings", "investment"].includes(account.account_type));
   const savingsSummary = liveData.savingsContributions.find((item) => item.account_id === savingsAccount?.id);
   const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
@@ -2349,7 +2383,7 @@ export default function Dashboard() {
             <div className="account-grid">
               {liveData.accounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); const contribution = liveData.savingsContributions.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
                 <span>{account.account_type === "credit" ? <CreditCard size={20}/> : <Wallet size={20}/>}</span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{account.account_type === "credit" ? displayMoney(calculatedCardUsage(account)) : displayMoney(calculatedAccountBalance(account))}</strong>
-                {account.account_type === "credit" && <small>Fatura usada · limite {displayMoney(Number(account.credit_limit || 0))}</small>}
+                {account.account_type === "credit" && <small>Limite usado · disponível {displayMoney(buildCreditCardSummary(account, liveData.transactions, now).availableLimit)}</small>}
                 {account.account_type !== "credit" && <small>{lastReconciliation ? `Conferido em ${new Date(lastReconciliation.reconciled_at).toLocaleDateString("pt-BR")} · diferença ${displayMoney(Number(lastReconciliation.difference))}` : "Saldo ainda não conferido"}</small>}
                 {["savings","investment"].includes(account.account_type) && <div className="savings-contribution">
                   <span><small>Total colocado</small><b>{displayMoney(Number(contribution?.total_contributed || 0))}</b></span>
@@ -2357,7 +2391,7 @@ export default function Dashboard() {
                   <span><small>Último aporte</small><b>{contribution?.last_contribution_at ? new Date(contribution.last_contribution_at).toLocaleDateString("pt-BR") : "—"}</b></span>
                 </div>}
                 <em>{account.connection_status === "manual" ? "manual" : account.connection_status}</em>
-                <div className="account-actions">{account.account_type !== "credit" && <button onClick={()=>openReconciliation(account)} aria-label={`Conferir saldo de ${account.account_label}`} title="Conferir saldo"><CheckCircle2 size={14}/></button>}<button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
+                <div className="account-actions">{account.account_type === "credit" ? <button onClick={()=>openCardStatement(account)} aria-label={`Ver fatura de ${account.account_label}`} title="Ver fatura"><CreditCard size={14}/></button> : <button onClick={()=>openReconciliation(account)} aria-label={`Conferir saldo de ${account.account_label}`} title="Conferir saldo"><CheckCircle2 size={14}/></button>}<button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
               </article>})}
               {liveData.accounts.length === 0 && <div className="empty-state wide">Cadastre sua primeira conta acima ou importe um extrato OFX/CSV.</div>}
             </div>
@@ -2663,6 +2697,28 @@ export default function Dashboard() {
       </section>
 
       <button className="floating-chat" onClick={() => setChat(true)} aria-label="Abrir assistente"><MessageCircle size={24}/></button>
+
+      {selectedCard && selectedCardSummary && <div className="modal-overlay" onClick={()=>!cardPaymentSaving && setSelectedCard(null)}>
+        <section className="connect-modal card-statement-modal" onClick={(event)=>event.stopPropagation()}>
+          <button type="button" className="modal-close" disabled={cardPaymentSaving} onClick={()=>setSelectedCard(null)} aria-label="Fechar fatura"><X size={18}/></button>
+          <div className="modal-icon"><CreditCard size={23}/></div>
+          <p className="eyebrow">CARTÃO DE CRÉDITO</p>
+          <h2>{selectedCard.account_label}</h2>
+          <p className="modal-copy">Compras entram na fatura pelo dia de fechamento. O pagamento reduz a conta bancária, mas não duplica o gasto nos relatórios.</p>
+          <div className="card-limit-summary"><span><small>Limite usado</small><strong>{displayMoney(selectedCardSummary.usedLimit)}</strong></span><span><small>Disponível</small><strong>{displayMoney(selectedCardSummary.availableLimit)}</strong></span></div>
+          <div className="statement-grid">
+            <article><small>Fatura atual</small><strong>{displayMoney(selectedCardSummary.current.remaining)}</strong><span>Fecha {selectedCardSummary.current.close.toLocaleDateString("pt-BR")} · vence {selectedCardSummary.current.due.toLocaleDateString("pt-BR")}</span><em>{displayMoney(selectedCardSummary.current.paid)} já pagos</em></article>
+            <article><small>Próxima fatura</small><strong>{displayMoney(selectedCardSummary.next.remaining)}</strong><span>Fecha {selectedCardSummary.next.close.toLocaleDateString("pt-BR")} · vence {selectedCardSummary.next.due.toLocaleDateString("pt-BR")}</span><em>{selectedCardSummary.next.purchases.length} compra(s)</em></article>
+          </div>
+          <div className="statement-purchases"><b>Compras da fatura atual</b>{selectedCardSummary.current.purchases.map((entry)=><div key={entry.id || `${entry.occurred_at}-${entry.description}`}><span><b>{entry.description}</b><small>{new Date(entry.occurred_at).toLocaleDateString("pt-BR")} · {entry.category || "Outros"}</small></span><strong>{displayMoney(Number(entry.amount))}</strong></div>)}{!selectedCardSummary.current.purchases.length && <div className="empty-state">Nenhuma compra nesta fatura.</div>}</div>
+          {selectedCardSummary.current.remaining > 0 && <form className="card-payment-form" onSubmit={payCardStatement}>
+            <label>Conta para pagamento<select value={cardPaymentAccountId} onChange={(event)=>setCardPaymentAccountId(event.target.value)}><option value="">Selecione</option>{liveData.accounts.filter((account)=>account.account_type !== "credit").map((account)=><option key={account.id} value={account.id}>{account.institution_name} · {account.account_label}</option>)}</select></label>
+            <label>Valor a pagar<input inputMode="decimal" value={cardPaymentAmount} onChange={(event)=>setCardPaymentAmount(event.target.value)} placeholder="0,00"/></label>
+            <button className="auth-submit" disabled={cardPaymentSaving || !cardPaymentAccountId}>{cardPaymentSaving ? "Registrando..." : "Registrar pagamento"}</button>
+          </form>}
+          {selectedCardSummary.current.remaining === 0 && <div className="statement-paid"><CheckCircle2 size={18}/>Fatura atual paga</div>}
+        </section>
+      </div>}
 
       {reconcilingAccount && <div className="modal-overlay" onClick={()=>!reconcileSaving && setReconcilingAccount(null)}>
         <form className="connect-modal reconciliation-modal" onSubmit={reconcileAccount} onClick={(event)=>event.stopPropagation()}>
