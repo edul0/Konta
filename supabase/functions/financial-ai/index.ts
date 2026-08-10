@@ -207,9 +207,16 @@ Deno.serve(async (request: Request) => {
     return { month, category, limit, spent, remaining: round(limit - spent), usedPercent: limit > 0 ? round(spent / limit * 100) : 0 };
   });
   const accounts = accountResult.data || [];
+  const reserveAccounts = accounts.filter((account) => ["savings", "investment"].includes(account.account_type));
+  const availableAccounts = accounts.filter((account) => !["savings", "investment", "credit"].includes(account.account_type));
+  const availableBalance = round(availableAccounts.reduce((sum, account) => sum + number(account.current_balance), 0));
+  const reservedBalance = round(reserveAccounts.reduce((sum, account) => sum + number(account.current_balance), 0));
   const accountSummary = {
     count: accounts.length,
-    registeredBalance: round(accounts.reduce((sum, account) => sum + number(account.current_balance), 0)),
+    availableBalance,
+    reservedBalance,
+    netWorth: round(availableBalance + reservedBalance),
+    reserveIsAvailableForSpending: false,
     balanceLastUpdatedAt: accounts.map((account) => account.balance_updated_at).filter(Boolean).sort().at(-1) || null
   };
 
@@ -269,6 +276,8 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
 - Para “estou gastando demais?”, avalie orçamento por categoria, proporção da renda, compromissos fixos e comparação com o mês anterior. Se algo faltar, diga exatamente o que falta.
 - Em simulações, desconte renda líquida configurada, compromissos recorrentes, parcelas pendentes do mês e o novo gasto. Não trate gastos variáveis futuros como conhecidos.
 - “Saldo de contas cadastradas” pode estar desatualizado. Não o chame de saldo bancário em tempo real. “Balanço do mês” é receitas menos despesas lançadas, não patrimônio.
+- Use registeredAccounts.availableBalance em simulações de gasto. A Caixinha está em reservedBalance, é reserva de emergência e nunca deve ser tratada como dinheiro disponível.
+- A Konta é um aplicativo de controle de gastos: não é banco, não custodia e não movimenta dinheiro. Todo saldo é cadastrado ou importado pelo usuário e pode estar desatualizado.
 - Diferencie fato cadastrado, estimativa e recomendação. Não afirme integração bancária automática.
 - Para vale-transporte, a participação do trabalhador é limitada ao menor valor entre o custo necessário e 6% do salário-base; acordos podem ser mais favoráveis.
 - Não solicite CPF, senha, cartão ou credenciais. Não dê aconselhamento jurídico, tributário ou de investimento.

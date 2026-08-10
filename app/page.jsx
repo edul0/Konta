@@ -150,7 +150,7 @@ function buildFinancialAlerts(data) {
     return !["paid", "cancelled"].includes(item.status) && due >= today && due <= nextThirtyDays;
   }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
   if ((data.accounts || []).length) {
-    const registeredBalance = calculateBalances(data).total;
+    const registeredBalance = calculateBalances(data).availableBalance;
     const projectedBalance = registeredBalance - upcomingObligations - upcomingInstallments;
     if (projectedBalance < 0) alerts.push({
       key: `negative-projection:${today.toISOString().slice(0, 10)}`,
@@ -540,7 +540,7 @@ export default function Dashboard() {
         const due = new Date(`${item.due_date}T12:00:00`);
         return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
       }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const currentBalance = calculateBalances(liveData).total;
+      const currentBalance = calculateBalances(liveData).availableBalance;
       if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
       else {
         const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
@@ -2045,11 +2045,13 @@ export default function Dashboard() {
   });
   const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
-  const { accountsBalance, unassignedBalance, total: balance } = calculateBalances(liveData);
+  const { availableAccountsBalance, reservedBalance, availableBalance } = calculateBalances(liveData);
+  const balance = availableBalance;
   const calculatedAccountBalance = (account) => calculateBalances({ accounts: [account], transactions: liveData.transactions }).total;
   const calculatedCardUsage = (account) => buildCreditCardSummary(account, liveData.transactions, now).usedLimit;
   const selectedCardSummary = selectedCard ? buildCreditCardSummary(selectedCard, liveData.transactions, now) : null;
   const savingsAccount = liveData.accounts.find((account) => ["savings", "investment"].includes(account.account_type));
+  const dailyAccounts = liveData.accounts.filter((account) => !["savings", "investment"].includes(account.account_type));
   const savingsSummary = liveData.savingsContributions.find((item) => item.account_id === savingsAccount?.id);
   const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
   const recentSavingsTransactions = savingsTransactions.slice(0, 12);
@@ -2287,18 +2289,18 @@ export default function Dashboard() {
         <section className="home-quick-actions" aria-label="Ações rápidas">
           <button onClick={()=>openTransactionWorkspace("entry","expense")}><span className="expense"><ArrowUpRight size={19}/></span><b>Registrar gasto</b><small>Dinheiro que saiu</small></button>
           <button onClick={()=>openTransactionWorkspace("entry","income")}><span className="income"><ArrowDownLeft size={19}/></span><b>Registrar entrada</b><small>Dinheiro que entrou</small></button>
-          <button onClick={()=>openTransactionWorkspace("transfer")}><span><ArrowUpRight size={19}/></span><b>Transferir</b><small>Entre suas contas</small></button>
+          <button onClick={()=>openTransactionWorkspace("transfer")}><span><ArrowUpRight size={19}/></span><b>Registrar transferência</b><small>Somente para controle</small></button>
           <button onClick={()=>openTransactionWorkspace("import")}><span><FileUp size={19}/></span><b>Importar extrato</b><small>OFX ou CSV</small></button>
           <button onClick={()=>setChat(true)}><span><MessageCircle size={19}/></span><b>Falar com a Konta</b><small>Registre ou pergunte</small></button>
         </section>
         <div className="balance-card">
           <div>
-            <p>Patrimônio total <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
+            <p>Saldo cadastrado disponível <button className="eye" onClick={() => setHidden(!hidden)}>{hidden ? <EyeOff size={16}/> : <Eye size={16}/>}</button></p>
             <h2>{displayMoney(balance)}</h2>
-            <span className="muted">Recebimentos menos gastos registrados</span>
+            <span className="muted">Estimativa baseada nos dados que você registrou</span>
           </div>
           <div className="balance-breakdown">
-            <div><span className="dot green"/><p>Saldo em contas</p><b>{displayMoney(accountsBalance)}</b></div>
+            <div><span className="dot green"/><p>Disponível registrado</p><b>{displayMoney(availableAccountsBalance)}</b></div>
             <div><span className="dot blue"/><p>Sem conta vinculada</p><b>{displayMoney(unassignedBalance)}</b></div>
           </div>
           <button className="period" onClick={() => setPeriod(period === "Este mês" ? "Últimos 6 meses" : "Este mês")}>{period} <ChevronDown size={16}/></button>
@@ -2364,7 +2366,7 @@ export default function Dashboard() {
         </div>}
         </> : <section className="section-page">
           {active === "Contas" && <>
-            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Consulte seus saldos e abra o formulário somente quando precisar cadastrar ou corrigir uma conta.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.accounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
+            <div className="section-toolbar"><div><h2>Minhas contas</h2><p>Contas e cartões cadastrados para controle. A reserva registrada aparece somente na aba Caixinha.</p></div><div className="toolbar-actions"><span className="result-count">{dailyAccounts.length} contas</span><button className="section-action" onClick={()=>{setEditingAccountId(null);setAccountForm({institution:"",label:"",type:"checking",balance:"",credit_limit:"",closing_day:"",due_day:""});setAccountFormOpen((open)=>!open);}}><Plus size={16}/>{accountFormOpen && !editingAccountId ? "Fechar" : "Adicionar conta"}</button></div></div>
             {accountFormOpen && <form className="panel account-form" onSubmit={saveAccount}>
               <div className="panel-head"><div><h3>{editingAccountId ? "Editar conta" : "Adicionar conta"}</h3><p>{editingAccountId ? "Altere somente a identificação e as características da conta." : "O saldo informado vira o ponto de partida; novos lançamentos atualizam o valor automaticamente."}</p></div><Landmark size={21}/></div>
               <div className="account-form-fields">
@@ -2381,26 +2383,21 @@ export default function Dashboard() {
               </div>
             </form>}
             <div className="account-grid">
-              {liveData.accounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); const contribution = liveData.savingsContributions.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
+              {dailyAccounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
                 <span>{account.account_type === "credit" ? <CreditCard size={20}/> : <Wallet size={20}/>}</span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{account.account_type === "credit" ? displayMoney(calculatedCardUsage(account)) : displayMoney(calculatedAccountBalance(account))}</strong>
                 {account.account_type === "credit" && <small>Limite usado · disponível {displayMoney(buildCreditCardSummary(account, liveData.transactions, now).availableLimit)}</small>}
                 {account.account_type !== "credit" && <small>{lastReconciliation ? `Conferido em ${new Date(lastReconciliation.reconciled_at).toLocaleDateString("pt-BR")} · diferença ${displayMoney(Number(lastReconciliation.difference))}` : "Saldo ainda não conferido"}</small>}
-                {["savings","investment"].includes(account.account_type) && <div className="savings-contribution">
-                  <span><small>Total colocado</small><b>{displayMoney(Number(contribution?.total_contributed || 0))}</b></span>
-                  <span><small>Aportes</small><b>{Number(contribution?.contribution_count || 0)}</b></span>
-                  <span><small>Último aporte</small><b>{contribution?.last_contribution_at ? new Date(contribution.last_contribution_at).toLocaleDateString("pt-BR") : "—"}</b></span>
-                </div>}
                 <em>{account.connection_status === "manual" ? "manual" : account.connection_status}</em>
                 <div className="account-actions">{account.account_type === "credit" ? <button onClick={()=>openCardStatement(account)} aria-label={`Ver fatura de ${account.account_label}`} title="Ver fatura"><CreditCard size={14}/></button> : <button onClick={()=>openReconciliation(account)} aria-label={`Conferir saldo de ${account.account_label}`} title="Conferir saldo"><CheckCircle2 size={14}/></button>}<button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
               </article>})}
-              {liveData.accounts.length === 0 && <div className="empty-state wide">Cadastre sua primeira conta acima ou importe um extrato OFX/CSV.</div>}
+              {dailyAccounts.length === 0 && <div className="empty-state wide">Cadastre sua primeira conta do dia a dia acima ou importe um extrato OFX/CSV.</div>}
             </div>
           </>}
           {active === "Caixinha" && <div className="savings-page">
-            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Acompanhe separadamente o saldo guardado, seus aportes e as movimentações da reserva.</p></div><span className="result-count">{savingsTransactions.length} movimentações recentes</span></div>
+            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Controle separadamente a reserva que você registrou. A Konta não guarda nem movimenta esse dinheiro.</p></div><span className="result-count">{savingsTransactions.length} movimentações recentes</span></div>
             {!savingsAccount ? <div className="empty-feature"><PiggyBank size={38}/><h2>Crie sua Caixinha</h2><p>Cadastre uma conta do tipo Poupança ou Investimento para acompanhar o dinheiro guardado neste menu.</p><button className="section-action" onClick={()=>setActive("Contas")}><Plus size={16}/>Adicionar em Contas</button></div> : <>
               <div className="savings-hero">
-                <div><span><PiggyBank size={25}/></span><small>SALDO ATUAL DA CAIXINHA</small><strong>{displayMoney(calculatedAccountBalance(savingsAccount))}</strong><p>{savingsAccount.institution_name} · {savingsAccount.account_label}</p></div>
+                <div><span><PiggyBank size={25}/></span><small>RESERVA REGISTRADA</small><strong>{displayMoney(reservedBalance)}</strong><p>Fora do saldo disponível · valor informado para controle</p></div>
                 <div className="savings-metrics">
                   <article><small>Total colocado</small><b>{displayMoney(Number(savingsSummary?.total_contributed || 0))}</b><span>Sem contar juros e rendimentos</span></article>
                   <article><small>Aportes identificados</small><b>{Number(savingsSummary?.contribution_count || 0)}</b><span>Entradas destinadas à reserva</span></article>
@@ -2520,7 +2517,7 @@ export default function Dashboard() {
               <article className="report-summary"><small>Total gasto</small><strong>{displayMoney(expenseTotal)}</strong><span>Em todo o histórico registrado</span></article>
               <article className="report-summary"><small>Gasto médio</small><strong>{displayMoney(averageExpense)}</strong><span>Por movimentação de saída</span></article>
               <article className="report-summary"><small>Maior categoria</small><strong>{categoryReportData[0]?.name || "—"}</strong><span>{categoryReportData[0] ? displayMoney(categoryReportData[0].value) : "Sem gastos"}</span></article>
-              <article className="report-summary primary"><small>Saldo registrado</small><strong>{displayMoney(balance)}</strong><span>Receitas menos despesas</span></article>
+              <article className="report-summary primary"><small>Saldo cadastrado disponível</small><strong>{displayMoney(balance)}</strong><span>Estimativa sem a Caixinha</span></article>
             </div>
             <div className="financial-intelligence-grid">
               <section className="panel health-diagnostic">
@@ -2574,12 +2571,12 @@ export default function Dashboard() {
                   <label>Parcelas<input type="number" min="1" max="240" value={simulation.installments} onChange={e=>setSimulation({...simulation,installments:e.target.value})}/></label>
                 </div>
                 <div className="simulation-result">
-                  <span>Saldo atual<b>{money(balance)}</b></span>
+                  <span>Disponível cadastrado<b>{money(balance)}</b></span>
                   <span>{simulatedCount > 1 ? "Primeira parcela" : "Impacto da compra"}<b>{money(simulatedImmediateImpact)}</b></span>
                   <span>Compromissos pendentes<b>{money(pendingCommitmentsThisMonth)}</b></span>
                   <span className={simulatedRemaining < 0 ? "negative" : "remaining"}>Saldo projetado<b>{money(simulatedRemaining)}</b></span>
                 </div>
-                <small>Após a compra: {money(simulatedBalanceAfterPurchase)}. {simulatedCount > 1 ? `Ainda ficarão ${simulatedCount - 1} parcelas de ${money(simulatedMonthly)} nos meses seguintes. ` : ""}A projeção reserva cobranças e parcelas pendentes até o fim deste mês; gastos variáveis futuros não estão incluídos.</small>
+                <small>Após a compra: {money(simulatedBalanceAfterPurchase)}. A Caixinha não entra nesta simulação. {simulatedCount > 1 ? `Ainda ficarão ${simulatedCount - 1} parcelas de ${money(simulatedMonthly)} nos meses seguintes. ` : ""}A projeção reserva cobranças e parcelas pendentes até o fim deste mês; gastos variáveis futuros não estão incluídos.</small>
               </section>
             </div>
             {recurringCandidates.length > 0 && <section className="panel recurring-detection">
@@ -2682,7 +2679,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.9</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.10</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>

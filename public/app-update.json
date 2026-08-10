@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.9",
-  "versionCode": 9,
-  "minimumVersionCode": 8,
+  "versionName": "1.0.0-beta.10",
+  "versionCode": 10,
+  "minimumVersionCode": 9,
   "mandatory": false,
-  "title": "Konta Beta 9 disponível",
-  "message": "Atualize normalmente por cima da Beta 8. Esta versão adiciona faturas reais de cartão e simplifica a tela Mais.",
+  "title": "Konta Beta 10 disponível",
+  "message": "Atualize normalmente por cima da Beta 9. A Caixinha agora fica separada do saldo cadastrado disponível.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "7d001f9557b51821a1f3b0f9c407f3221e9a77f24799fd535413c0aa84659329",
-  "publishedAt": "2026-08-10T14:30:00-03:00",
+  "sha256": "84a732a217c08e8666e9a921d4372dcc468120e257af2ab83bdcaaf6625fbd0f",
+  "publishedAt": "2026-08-10T16:45:00-03:00",
   "releaseNotes": [
-    "Fatura atual e próxima separadas pelas datas de fechamento e vencimento.",
-    "Compras, limite utilizado e limite disponível calculados com dados reais.",
-    "Pagamento total ou parcial debitado da conta escolhida.",
-    "Pagamento protegido no banco e sem duplicar gastos nos relatórios.",
-    "Tela Mais simplificada, sem títulos repetidos."
+    "A Caixinha não entra mais no saldo cadastrado disponível.",
+    "Simulações, previsões, alertas e a Konta IA ignoram a reserva ao calcular gastos.",
+    "Reserva, aportes e retiradas aparecem somente na aba Caixinha.",
+    "Contas do dia a dia não exibem mais a reserva misturada.",
+    "A Konta deixa claro que controla dados cadastrados e não é um banco."
   ]
 }

@@ -27,8 +27,25 @@ test("não duplica movimentações sem conta no patrimônio conciliado", () => {
     ]
   });
   assert.equal(result.accountsBalance, 582.39);
+  assert.equal(result.availableBalance, 80.27);
+  assert.equal(result.reservedBalance, 502.12);
   assert.equal(result.unassignedBalance, -445.04);
   assert.equal(result.total, 582.39);
+});
+
+test("mantém a caixinha fora do saldo disponível", () => {
+  const result = calculateBalances({
+    accounts: [
+      { id: "conta", account_type: "checking", current_balance: 100 },
+      { id: "reserva", account_type: "savings", current_balance: 500 }
+    ],
+    transactions: [
+      { account_id: "reserva", direction: "income", amount: 50, status: "settled", occurred_at: "2026-08-10T12:00:00Z" }
+    ]
+  });
+  assert.equal(result.availableBalance, 100);
+  assert.equal(result.reservedBalance, 550);
+  assert.equal(result.total, 650);
 });
 
 test("não soma novamente lançamentos que já existiam na conciliação", () => {

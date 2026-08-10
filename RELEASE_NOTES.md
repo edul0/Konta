@@ -1,3 +1,20 @@
+# Konta 1.0.0 Beta 10
+
+## Novidades
+
+- A Caixinha foi separada do saldo cadastrado disponível.
+- Simulações de compra, previsões e alertas não usam mais a reserva como dinheiro livre.
+- A Konta IA também exclui a Caixinha ao responder quanto pode ser gasto.
+- Reserva, aportes e retiradas ficam concentrados somente na aba Caixinha.
+- A lista de contas do dia a dia não mistura mais contas de reserva.
+- A interface esclarece que a Konta é um aplicativo de controle de gastos, não um banco, e não guarda nem movimenta dinheiro.
+
+## Atualização
+
+A Beta 10 usa a mesma assinatura definitiva da Beta 9 e pode ser instalada normalmente por cima dela. Não é necessário desinstalar o aplicativo.
+
+---
+
 # Konta 1.0.0 Beta 9
 
 ## Novidades
