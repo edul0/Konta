@@ -4,6 +4,7 @@ import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import { decodeBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
+import { categoryForDescription } from "../src/lib/category-rules.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import {
@@ -53,7 +54,7 @@ function importedTransactionCategory(description, signed) {
   return "Importado";
 }
 
-function prepareImportedTransactions(rows, accountId, fileType, institution, accountLabel) {
+function prepareImportedTransactions(rows, accountId, fileType, institution, accountLabel, categoryRules = []) {
   const occurrences = new Map();
   return rows.map((row) => {
     const direction = row.signed > 0 ? "income" : "expense";
@@ -71,7 +72,7 @@ function prepareImportedTransactions(rows, accountId, fileType, institution, acc
       direction,
       amount: Math.abs(row.signed),
       description: row.description.slice(0, 240),
-      category: importedTransactionCategory(row.description, row.signed),
+      category: categoryForDescription(row.description, importedTransactionCategory(row.description, row.signed), categoryRules),
       occurred_at: row.date,
       external_ref: `bank:v2:${accountId}|${identityBase}|${duplicateOrdinal}`,
       duplicate_ordinal: duplicateOrdinal,
@@ -212,7 +213,7 @@ export default function Dashboard() {
   const [mfaLoading, setMfaLoading] = useState(false);
   const [mfaEnrollment, setMfaEnrollment] = useState(null);
   const [mfaEnabled, setMfaEnabled] = useState(false);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [incomeProfile, setIncomeProfile] = useState(null);
@@ -239,6 +240,9 @@ export default function Dashboard() {
   const [transactionSearch, setTransactionSearch] = useState("");
   const [transactionDirection, setTransactionDirection] = useState("all");
   const [transactionTool, setTransactionTool] = useState(null);
+  const [categoryRuleForm, setCategoryRuleForm] = useState({ pattern: "", category: "Alimentação", applyPast: true });
+  const [categoryRuleSaving, setCategoryRuleSaving] = useState(false);
+  const [applyingCategoryRules, setApplyingCategoryRules] = useState(false);
   const [transferSaving, setTransferSaving] = useState(false);
   const [transferForm, setTransferForm] = useState({ from: "", to: "", amount: "", description: "Transferência entre contas", date: new Date().toISOString().slice(0, 10) });
   const [accountSaving, setAccountSaving] = useState(false);
@@ -542,14 +546,18 @@ export default function Dashboard() {
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
         const { data: userData } = await supabase.auth.getUser();
+        const resolvedPendingEntry = {
+          ...pendingEntry,
+          category: categoryForDescription(pendingEntry.description, pendingEntry.category, liveData.rules)
+        };
         const { error } = await supabase.from("transactions").insert({
-          ...pendingEntry, user_id: userData.user?.id, source: "manual", pending: false,
+          ...resolvedPendingEntry, user_id: userData.user?.id, source: "manual", pending: false,
           metadata: { registered_via: "app_chat" }
         });
         if (error) {
           setMessages((m) => [...m, { from: "ai", text: "Não consegui salvar essa movimentação. Confira sua conexão e tente novamente." }]);
         } else {
-          setMessages((m) => [...m, { from: "ai", text: `Pronto! ${pendingEntry.direction === "income" ? "Receita" : "Despesa"} de ${money(pendingEntry.amount)} registrada em ${pendingEntry.category}.` }]);
+          setMessages((m) => [...m, { from: "ai", text: `Pronto! ${pendingEntry.direction === "income" ? "Receita" : "Despesa"} de ${money(pendingEntry.amount)} registrada em ${resolvedPendingEntry.category}.` }]);
           setDataVersion((version) => version + 1);
         }
         setPendingEntry(null);
@@ -759,7 +767,7 @@ export default function Dashboard() {
       const monthStart = new Date();
       monthStart.setDate(1);
       const budgetMonth = monthStart.toISOString().slice(0, 10);
-      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations] = await Promise.all([
+      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations, rules] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
@@ -770,7 +778,8 @@ export default function Dashboard() {
         supabase.from("installments").select("*").order("due_date"),
         supabase.from("profiles").select("*").maybeSingle(),
         supabase.from("monthly_budgets").select("*").eq("month", budgetMonth).order("category"),
-        supabase.from("account_reconciliations").select("*").order("reconciled_at", { ascending: false }).limit(50)
+        supabase.from("account_reconciliations").select("*").order("reconciled_at", { ascending: false }).limit(50),
+        supabase.from("category_rules").select("*").order("priority", { ascending: false }).order("created_at")
       ]);
       const incomeData = income.data;
       const today = new Date();
@@ -812,7 +821,7 @@ export default function Dashboard() {
           imports: imports.data || [],
           plans: plans.data || [],
           installments: installments.data || [],
-        budgets: budgets.data || [], reconciliations: reconciliations.data || []
+        budgets: budgets.data || [], reconciliations: reconciliations.data || [], rules: rules.data || []
         };
         setLiveData(nextData);
         syncNativeNotifications(nextData).catch(() => {});
@@ -849,6 +858,7 @@ export default function Dashboard() {
       .on("postgres_changes", { event: "*", schema: "public", table: "installments" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "profiles" }, loadFinancialData)
       .on("postgres_changes", { event: "*", schema: "public", table: "monthly_budgets" }, loadFinancialData)
+      .on("postgres_changes", { event: "*", schema: "public", table: "category_rules" }, loadFinancialData)
       .subscribe();
     return () => { mounted = false; supabase.removeChannel(realtime); };
   }, [authenticated, dataVersion]);
@@ -969,7 +979,11 @@ export default function Dashboard() {
       amount,
       account_id: manualEntry.account_id || null,
       description: manualEntry.description.trim(),
-      category: manualEntry.category.trim() || (manualEntry.direction === "income" ? "Receita" : "Outros"),
+      category: categoryForDescription(
+        manualEntry.description,
+        manualEntry.category.trim() || (manualEntry.direction === "income" ? "Receita" : "Outros"),
+        liveData.rules
+      ),
       occurred_at: new Date(`${manualEntry.date}T12:00:00`).toISOString(),
       pending: manualEntry.status === "pending",
       status: manualEntry.status,
@@ -1375,7 +1389,7 @@ export default function Dashboard() {
     const { data, error } = await supabase.rpc("clear_user_financial_data", { p_confirmation: clearDataConfirmation });
     setClearDataSaving(false);
     if (error) { setNotice("Não foi possível limpar os dados. Nada foi removido parcialmente."); return; }
-    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [] });
+    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [] });
     setIncomeProfile(null);
     setIncomeForm({ employment_type: "clt", gross_salary: "", net_salary: "", payday: 5, workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "", return_fare: "", meal_benefit_daily: "", food_benefit_monthly: "", other_benefits_monthly: "" });
     setMessages([{ from: "ai", text: "Seus dados financeiros foram limpos. Quando quiser, posso ajudar você a começar um novo controle." }]);
@@ -1431,6 +1445,56 @@ export default function Dashboard() {
     }
   };
 
+  const applyCategoryRulesToHistory = async () => {
+    setApplyingCategoryRules(true);
+    const { data, error } = await supabase.rpc("apply_category_rules");
+    setApplyingCategoryRules(false);
+    if (error) {
+      setNotice("Não foi possível aplicar as regras aos lançamentos antigos.");
+      return null;
+    }
+    const changed = Number(data || 0);
+    setDataVersion((version) => version + 1);
+    setNotice(changed ? `${changed} lançamentos antigos foram reorganizados.` : "Os lançamentos já estão organizados pelas regras atuais.");
+    return changed;
+  };
+
+  const saveCategoryRule = async (event) => {
+    event.preventDefault();
+    const pattern = categoryRuleForm.pattern.trim();
+    const category = categoryRuleForm.category.trim();
+    if (pattern.length < 2 || !category) {
+      setNotice("Informe pelo menos 2 caracteres e escolha uma categoria.");
+      return;
+    }
+    setCategoryRuleSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const { error } = await supabase.from("category_rules").insert({
+      user_id: userData.user?.id, pattern, category, priority: 100, active: true
+    });
+    if (error) {
+      setCategoryRuleSaving(false);
+      setNotice(error.code === "23505" ? "Já existe uma regra com esse texto." : "Não foi possível salvar a regra.");
+      return;
+    }
+    setCategoryRuleForm({ pattern: "", category, applyPast: categoryRuleForm.applyPast });
+    setDataVersion((version) => version + 1);
+    if (categoryRuleForm.applyPast) await applyCategoryRulesToHistory();
+    else setNotice("Regra salva. Ela será usada nos próximos lançamentos e extratos.");
+    setCategoryRuleSaving(false);
+  };
+
+  const deleteCategoryRule = async (rule) => {
+    if (!window.confirm(`Excluir a regra “${rule.pattern}”? As categorias já aplicadas serão preservadas.`)) return;
+    const { error } = await supabase.from("category_rules").delete().eq("id", rule.id);
+    if (error) {
+      setNotice("Não foi possível excluir a regra.");
+      return;
+    }
+    setDataVersion((version) => version + 1);
+    setNotice("Regra excluída. Os lançamentos existentes não foram alterados.");
+  };
+
   const importBankStatement = async (event) => {
     event.preventDefault();
     if (!importForm.file || !importForm.institution.trim() || !importForm.account.trim()) {
@@ -1469,7 +1533,7 @@ export default function Dashboard() {
         account = created.data;
       }
       const payload = prepareImportedTransactions(
-        rows, account.id, extension, importForm.institution.trim(), importForm.account.trim()
+        rows, account.id, extension, importForm.institution.trim(), importForm.account.trim(), liveData.rules
       );
       const imported = await supabase.rpc("import_bank_transactions_without_duplicates", {
         p_account_id: account.id,
@@ -2159,7 +2223,7 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Transações" && <>
-            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "transfer" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "transfer" ? null : "transfer")}><ArrowUpRight size={16}/>Transferir</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button></div></div>
+            <div className="section-toolbar"><div><h2>Histórico de transações</h2><p>Pesquise, filtre e corrija suas movimentações em um só lugar.</p></div><div className="toolbar-actions"><span className="result-count">{liveData.transactions.length} registros</span><button className={`section-action ${transactionTool === "entry" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "entry" ? null : "entry")}><Plus size={16}/>Nova movimentação</button><button className={`section-action secondary ${transactionTool === "transfer" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "transfer" ? null : "transfer")}><ArrowUpRight size={16}/>Transferir</button><button className={`section-action secondary ${transactionTool === "import" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "import" ? null : "import")}><FileUp size={16}/>Importar extrato</button><button className={`section-action secondary ${transactionTool === "rules" ? "active" : ""}`} onClick={()=>setTransactionTool(transactionTool === "rules" ? null : "rules")}><Sparkles size={16}/>Regras automáticas</button></div></div>
             {transactionTool === "entry" && <div className="transaction-tool">{manualEntryPanel}</div>}
             {transactionTool === "transfer" && <form className="panel transfer-panel transaction-tool" onSubmit={createTransfer}>
               <div className="panel-head"><div><h3>Transferência entre contas</h3><p>Move o dinheiro sem contar como receita ou gasto.</p></div><ArrowUpRight size={21}/></div>
@@ -2190,6 +2254,20 @@ export default function Dashboard() {
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
               <button type="button" className="organize-imports" disabled={organizingImports} onClick={organizeImportedTransfers}>{organizingImports ? "Revisando extratos..." : "Organizar transferências já importadas"}</button>
             </form>}
+            {transactionTool === "rules" && <section className="panel category-rules-panel transaction-tool">
+              <div className="panel-head"><div><h3>Regras automáticas de categoria</h3><p>Exemplo: quando a descrição contiver “iFood”, usar “Alimentação”.</p></div><Sparkles size={21}/></div>
+              <form className="category-rule-form" onSubmit={saveCategoryRule}>
+                <label>Descrição contém<input value={categoryRuleForm.pattern} onChange={(event)=>setCategoryRuleForm({...categoryRuleForm,pattern:event.target.value})} placeholder="Ex.: iFood, farmácia, academia" maxLength={80}/></label>
+                <label>Usar categoria<input value={categoryRuleForm.category} onChange={(event)=>setCategoryRuleForm({...categoryRuleForm,category:event.target.value})} placeholder="Ex.: Alimentação" maxLength={80}/></label>
+                <label className="rule-checkbox"><input type="checkbox" checked={categoryRuleForm.applyPast} onChange={(event)=>setCategoryRuleForm({...categoryRuleForm,applyPast:event.target.checked})}/><span>Aplicar também aos lançamentos antigos</span></label>
+                <button className="auth-submit" disabled={categoryRuleSaving}>{categoryRuleSaving ? "Salvando..." : "Criar regra"}</button>
+              </form>
+              <div className="category-rule-list">
+                {liveData.rules.map((rule)=><div className="category-rule-row" key={rule.id}><span><b>Contém “{rule.pattern}”</b><small>Categoria: {rule.category}</small></span><button type="button" onClick={()=>deleteCategoryRule(rule)} aria-label={`Excluir regra ${rule.pattern}`}><Trash2 size={15}/></button></div>)}
+                {!dataLoading && liveData.rules.length === 0 && <div className="empty-state">Nenhuma regra criada. A categorização padrão continua ativa.</div>}
+              </div>
+              {liveData.rules.length > 0 && <button type="button" className="organize-imports" disabled={applyingCategoryRules} onClick={applyCategoryRulesToHistory}>{applyingCategoryRules ? "Reorganizando..." : "Reaplicar regras aos lançamentos antigos"}</button>}
+            </section>}
             <div className="transaction-filters panel">
               <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
               <div role="group" aria-label="Filtrar transações">
