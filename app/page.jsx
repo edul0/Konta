@@ -213,7 +213,7 @@ export default function Dashboard() {
   const [mfaLoading, setMfaLoading] = useState(false);
   const [mfaEnrollment, setMfaEnrollment] = useState(null);
   const [mfaEnabled, setMfaEnabled] = useState(false);
-  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [] });
+  const [liveData, setLiveData] = useState({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [], savingsContributions: [] });
   const [dataLoading, setDataLoading] = useState(false);
   const [notice, setNotice] = useState("");
   const [incomeProfile, setIncomeProfile] = useState(null);
@@ -767,7 +767,7 @@ export default function Dashboard() {
       const monthStart = new Date();
       monthStart.setDate(1);
       const budgetMonth = monthStart.toISOString().slice(0, 10);
-      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations, rules] = await Promise.all([
+      const [accounts, entries, goals, obligations, income, imports, plans, installments, profileResult, budgets, reconciliations, rules, savingsContributions] = await Promise.all([
         supabase.from("financial_accounts").select("*").order("created_at"),
         supabase.from("transactions").select("*").order("occurred_at", { ascending: false }).limit(100),
         supabase.from("financial_goals").select("*").order("created_at", { ascending: false }),
@@ -779,7 +779,8 @@ export default function Dashboard() {
         supabase.from("profiles").select("*").maybeSingle(),
         supabase.from("monthly_budgets").select("*").eq("month", budgetMonth).order("category"),
         supabase.from("account_reconciliations").select("*").order("reconciled_at", { ascending: false }).limit(50),
-        supabase.from("category_rules").select("*").order("priority", { ascending: false }).order("created_at")
+        supabase.from("category_rules").select("*").order("priority", { ascending: false }).order("created_at"),
+        supabase.rpc("get_savings_contribution_summary")
       ]);
       const incomeData = income.data;
       const today = new Date();
@@ -821,7 +822,8 @@ export default function Dashboard() {
           imports: imports.data || [],
           plans: plans.data || [],
           installments: installments.data || [],
-        budgets: budgets.data || [], reconciliations: reconciliations.data || [], rules: rules.data || []
+        budgets: budgets.data || [], reconciliations: reconciliations.data || [], rules: rules.data || [],
+        savingsContributions: savingsContributions.data || []
         };
         setLiveData(nextData);
         syncNativeNotifications(nextData).catch(() => {});
@@ -1389,7 +1391,7 @@ export default function Dashboard() {
     const { data, error } = await supabase.rpc("clear_user_financial_data", { p_confirmation: clearDataConfirmation });
     setClearDataSaving(false);
     if (error) { setNotice("Não foi possível limpar os dados. Nada foi removido parcialmente."); return; }
-    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [] });
+    setLiveData({ accounts: [], transactions: [], goals: [], obligations: [], imports: [], plans: [], installments: [], budgets: [], reconciliations: [], rules: [], savingsContributions: [] });
     setIncomeProfile(null);
     setIncomeForm({ employment_type: "clt", gross_salary: "", net_salary: "", payday: 5, workdays_per_month: 22, onsite_days_per_month: 22, outbound_fare: "", return_fare: "", meal_benefit_daily: "", food_benefit_monthly: "", other_benefits_monthly: "" });
     setMessages([{ from: "ai", text: "Seus dados financeiros foram limpos. Quando quiser, posso ajudar você a começar um novo controle." }]);
@@ -2212,10 +2214,15 @@ export default function Dashboard() {
               </div>
             </form>}
             <div className="account-grid">
-              {liveData.accounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
+              {liveData.accounts.map(account => { const lastReconciliation = liveData.reconciliations.find((item)=>item.account_id === account.id); const contribution = liveData.savingsContributions.find((item)=>item.account_id === account.id); return <article className="account-card" key={account.id}>
                 <span>{account.account_type === "credit" ? <CreditCard size={20}/> : <Wallet size={20}/>}</span><small>{account.institution_name}</small><b>{account.account_label}</b><strong>{account.account_type === "credit" ? displayMoney(calculatedCardUsage(account)) : displayMoney(calculatedAccountBalance(account))}</strong>
                 {account.account_type === "credit" && <small>Fatura usada · limite {displayMoney(Number(account.credit_limit || 0))}</small>}
                 {account.account_type !== "credit" && <small>{lastReconciliation ? `Conferido em ${new Date(lastReconciliation.reconciled_at).toLocaleDateString("pt-BR")} · diferença ${displayMoney(Number(lastReconciliation.difference))}` : "Saldo ainda não conferido"}</small>}
+                {["savings","investment"].includes(account.account_type) && <div className="savings-contribution">
+                  <span><small>Total colocado</small><b>{displayMoney(Number(contribution?.total_contributed || 0))}</b></span>
+                  <span><small>Aportes</small><b>{Number(contribution?.contribution_count || 0)}</b></span>
+                  <span><small>Último aporte</small><b>{contribution?.last_contribution_at ? new Date(contribution.last_contribution_at).toLocaleDateString("pt-BR") : "—"}</b></span>
+                </div>}
                 <em>{account.connection_status === "manual" ? "manual" : account.connection_status}</em>
                 <div className="account-actions">{account.account_type !== "credit" && <button onClick={()=>openReconciliation(account)} aria-label={`Conferir saldo de ${account.account_label}`} title="Conferir saldo"><CheckCircle2 size={14}/></button>}<button onClick={()=>editAccount(account)} aria-label={`Editar ${account.account_label}`}><Pencil size={14}/></button><button onClick={()=>deleteAccount(account)} aria-label={`Excluir ${account.account_label}`}><Trash2 size={14}/></button></div>
               </article>})}
