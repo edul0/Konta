@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+def kontaSigningPath = System.getenv('KONTA_KEYSTORE_PATH')
+def kontaSigningPassword = System.getenv('KONTA_KEYSTORE_PASSWORD')
+def kontaSigningAlias = System.getenv('KONTA_KEY_ALIAS') ?: 'konta-release'
+def kontaKeyPassword = System.getenv('KONTA_KEY_PASSWORD') ?: kontaSigningPassword
+
 android {
     namespace = "br.com.nexo.financas"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -7,8 +12,8 @@ android {
         applicationId "br.com.nexo.financas"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 6
-        versionName "1.0.0-beta.6"
+        versionCode 7
+        versionName "1.0.0-beta.7"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.
@@ -16,11 +21,34 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (kontaSigningPath && kontaSigningPassword) {
+                storeFile file(kontaSigningPath)
+                storePassword kontaSigningPassword
+                keyAlias kontaSigningAlias
+                keyPassword kontaKeyPassword
+                enableV1Signing true
+                enableV2Signing true
+                enableV3Signing true
+                enableV4Signing true
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
+            signingConfig signingConfigs.release
+            minifyEnabled true
+            shrinkResources true
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+gradle.taskGraph.whenReady { graph ->
+    if (graph.allTasks.any { it.name.toLowerCase().contains('release') }
+        && (!kontaSigningPath || !kontaSigningPassword)) {
+        throw new GradleException('Release signing credentials are required. Unsigned release builds are blocked.')
     }
 }
 

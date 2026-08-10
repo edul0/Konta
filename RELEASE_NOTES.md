@@ -1,3 +1,22 @@
+# Konta 1.0.0 Beta 7
+
+## Novidades
+
+- Detecção de assinaturas e gastos recorrentes pelo histórico real.
+- Previsão de saldo para os próximos seis meses.
+- Indicador explicável de saúde financeira.
+- Aprendizado de categoria quando o usuário corrige um lançamento.
+- Importação bancária com identificação de perfil, alertas e histórico detalhado.
+- Conciliação com explicação da diferença entre saldo informado e saldo calculado.
+- Monitoramento privado de erros técnicos, sem descrição, valor ou dado bancário.
+- Primeiro APK com assinatura definitiva exclusiva da Konta.
+
+## Atualização da Beta 6
+
+A Beta 6 usava uma assinatura temporária de desenvolvimento. Por isso, é necessário desinstalar a versão antiga e instalar a Beta 7 uma única vez. Os dados sincronizados no Supabase voltam após o login. Da Beta 7 em diante, as atualizações poderão ser instaladas normalmente sobre a versão anterior.
+
+---
+
 # Konta 1.0.0 Beta 5
 
 Esta versão concentra as melhorias de confiabilidade e usabilidade feitas após a Beta 4.

@@ -1,5 +1,7 @@
 import { parseBrazilianNumber } from "./financial-entry.js";
 
+const DAY_MS = 86_400_000;
+
 export function decodeBankFile(buffer) {
   try {
     return new TextDecoder("utf-8", { fatal: true }).decode(buffer);
@@ -131,4 +133,24 @@ export function summarizeBankImport(rows) {
   }, { incomingCount: 0, outgoingCount: 0, incomingTotal: 0, outgoingTotal: 0 });
   const dates = rows.map((row) => row.date).filter(Boolean).sort();
   return { ...summary, total: rows.length, firstDate: dates[0] || null, lastDate: dates.at(-1) || null };
+}
+
+export function inspectBankFile(text, extension, institution, rows, referenceDate = new Date()) {
+  const normalizedText = normalizeHeader(String(text || "").slice(0, 4000));
+  const declared = normalizeHeader(institution);
+  const detectedInstitution = /bradesco|banco bradesco/.test(normalizedText) ? "Bradesco"
+    : /nubank|nu pagamentos/.test(normalizedText) || declared.includes("nubank") ? "Nubank"
+    : institution.trim() || "Banco não identificado";
+  const cardFormat = extension === "csv" && /(^| )title( |$)/.test(normalizedText) && /(^| )amount( |$)/.test(normalizedText);
+  const warnings = [];
+  const futureRows = rows.filter((row) => new Date(row.date) > new Date(referenceDate.getTime() + 2 * DAY_MS));
+  if (futureRows.length) warnings.push(`${futureRows.length} movimentação(ões) têm data futura; confira o ano antes de importar.`);
+  if (/saldo/.test(normalizedText)) warnings.push("A coluna de saldo do banco serve apenas para conferência e não vira movimentação.");
+  if (declared && normalizeHeader(detectedInstitution) !== declared && detectedInstitution !== "Banco não identificado") warnings.push(`O arquivo parece ser do ${detectedInstitution}, mas você informou ${institution.trim()}.`);
+  return {
+    detectedInstitution,
+    profile: extension === "ofx" ? "OFX bancário" : cardFormat ? "Cartão Nubank" : detectedInstitution === "Bradesco" ? "Conta Bradesco CSV" : detectedInstitution === "Nubank" ? "Conta Nubank CSV" : "CSV bancário genérico",
+    confidence: extension === "ofx" || detectedInstitution !== "Banco não identificado" ? "alta" : "moderada",
+    warnings
+  };
 }

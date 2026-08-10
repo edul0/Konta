@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { decodeBankFile, parseBankFile, summarizeBankImport } from "./bank-import.mjs";
+import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } from "./bank-import.mjs";
 
 test("importa CSV de conta do Nubank", () => {
   const csv = "Data,Valor,Identificador,Descrição\n2026-08-01,-25.50,abc,Lanche\n2026-08-02,3200.00,def,Salário";
@@ -50,4 +50,17 @@ test("resume entradas, saídas e intervalo antes da importação", () => {
     total: 3, incomingCount: 1, outgoingCount: 2, incomingTotal: 2500, outgoingTotal: 100,
     firstDate: "2026-08-01T12:00:00.000Z", lastDate: "2026-08-03T12:00:00.000Z"
   });
+});
+
+test("identifica perfil Bradesco e avisa sobre saldo ignorado", () => {
+  const text = "Bradesco;Extrato de conta\nData;Lançamento;Crédito;Débito;Saldo";
+  const inspection = inspectBankFile(text, "csv", "Bradesco", [{ date: "2026-08-01" }], new Date("2026-08-10"));
+  assert.equal(inspection.profile, "Conta Bradesco CSV");
+  assert.equal(inspection.confidence, "alta");
+  assert.match(inspection.warnings[0], /saldo/);
+});
+
+test("avisa quando o arquivo bancário possui data futura", () => {
+  const inspection = inspectBankFile("date,title,amount", "csv", "Nubank", [{ date: "2027-08-01" }], new Date("2026-08-10"));
+  assert.ok(inspection.warnings.some((warning) => /data futura/.test(warning)));
 });

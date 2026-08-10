@@ -3,10 +3,11 @@ import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
-import { decodeBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
+import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
 import { categoryForDescription } from "../src/lib/category-rules.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
+import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -1036,7 +1037,9 @@ export default function Dashboard() {
     category: entry.category || "",
     account_id: entry.account_id || "",
     date: new Date(entry.occurred_at).toISOString().slice(0, 10),
-    status: entry.status || (entry.pending ? "pending" : "settled")
+    status: entry.status || (entry.pending ? "pending" : "settled"),
+    originalCategory: entry.category || "",
+    learnCategory: true
   });
 
   const updateEntry = async (event) => {
@@ -1058,11 +1061,23 @@ export default function Dashboard() {
       pending: editingEntry.status === "pending",
       updated_at: new Date().toISOString()
     }).eq("id", editingEntry.id);
+    if (error) { setEditEntrySaving(false); setNotice("Não foi possível editar essa movimentação."); return; }
+    let learned = false;
+    if (editingEntry.learnCategory && editingEntry.category.trim() && editingEntry.category.trim() !== editingEntry.originalCategory) {
+      const pattern = normalizedMerchant(editingEntry.description).split(" ").slice(0, 5).join(" ").slice(0, 80);
+      if (pattern.length >= 3) {
+        const { data: userData } = await supabase.auth.getUser();
+        const existing = await supabase.from("category_rules").select("id").ilike("pattern", pattern).maybeSingle();
+        const ruleResult = existing.data
+          ? await supabase.from("category_rules").update({ category: editingEntry.category.trim(), active: true, updated_at: new Date().toISOString() }).eq("id", existing.data.id)
+          : await supabase.from("category_rules").insert({ user_id: userData.user?.id, pattern, category: editingEntry.category.trim(), priority: 150, active: true });
+        learned = !ruleResult.error;
+      }
+    }
     setEditEntrySaving(false);
-    if (error) { setNotice("Não foi possível editar essa movimentação."); return; }
     setEditingEntry(null);
     setDataVersion((version) => version + 1);
-    setNotice("Movimentação corrigida com sucesso.");
+    setNotice(learned ? "Movimentação corrigida. A Konta aprendeu essa categoria para as próximas vezes." : "Movimentação corrigida com sucesso.");
   };
 
   const deleteEntry = async (entry) => {
@@ -1133,6 +1148,26 @@ export default function Dashboard() {
     setRecurringForm({ title: "", category: "Assinatura", amount: "", dueDay: "" });
     setDataVersion((version) => version + 1);
     setNotice("Gasto mensal salvo e incluído nas simulações.");
+  };
+
+  const acceptRecurringCandidate = async (candidate) => {
+    setRecurringSaving(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const { error } = await supabase.from("recurring_obligations").insert({
+      user_id: userData.user?.id,
+      account_id: candidate.accountId,
+      title: candidate.title,
+      category: candidate.category || "Assinatura",
+      amount: candidate.amount,
+      frequency: "monthly",
+      next_due_date: candidate.nextDueDate,
+      source: "detected",
+      status: "active"
+    });
+    setRecurringSaving(false);
+    if (error) { setNotice("Não foi possível confirmar essa recorrência."); return; }
+    setDataVersion((version) => version + 1);
+    setNotice("Recorrência confirmada e incluída nas previsões futuras.");
   };
 
   const saveBudget = async (event) => {
@@ -1513,7 +1548,7 @@ export default function Dashboard() {
       const rows = parseBankFile(text, extension, importForm.institution);
       if (!rows.length) throw new Error("Não encontrei data, descrição e valor válidos no arquivo.");
       if (!importPreview) {
-        setImportPreview({ rows, fingerprint, extension, summary: summarizeBankImport(rows) });
+        setImportPreview({ rows, fingerprint, extension, summary: summarizeBankImport(rows), inspection: inspectBankFile(text, extension, importForm.institution, rows) });
         setNotice("Prévia pronta. Confira entradas, saídas e datas antes de confirmar.");
         return;
       }
@@ -1545,19 +1580,31 @@ export default function Dashboard() {
       const importResult = Array.isArray(imported.data) ? imported.data[0] : imported.data;
       const importedRows = Number(importResult?.imported_rows || 0);
       const skippedRows = Number(importResult?.skipped_rows || 0);
-      const registered = await supabase.from("bank_imports").insert({
-        user_id: user.id, account_id: account.id, file_type: extension, file_fingerprint: fingerprint,
-        imported_rows: importedRows, skipped_rows: skippedRows
-      });
-      if (registered.error) throw registered.error;
       const organized = await supabase.rpc("organize_imported_bank_transfers");
       const organizedPairs = organized.error ? 0 : Number(organized.data || 0);
+      const summary = importPreview.summary;
+      const warnings = [
+        ...(importPreview.inspection?.warnings || []),
+        ...(skippedRows ? [`${skippedRows} possível(is) duplicidade(s) ignorada(s)`] : []),
+        ...(organizedPairs ? [`${organizedPairs} transferência(s) interna(s) organizada(s)`] : [])
+      ];
+      const registered = await supabase.from("bank_imports").insert({
+        user_id: user.id, account_id: account.id, file_type: extension, file_fingerprint: fingerprint,
+        imported_rows: importedRows, skipped_rows: skippedRows,
+        institution_name: importForm.institution.trim(), account_label: importForm.account.trim(),
+        period_start: summary.firstDate.slice(0, 10), period_end: summary.lastDate.slice(0, 10),
+        incoming_rows: summary.incomingCount, outgoing_rows: summary.outgoingCount,
+        incoming_total: summary.incomingTotal, outgoing_total: summary.outgoingTotal,
+        organized_transfer_pairs: organizedPairs, warnings
+      });
+      if (registered.error) throw registered.error;
       setImportForm({ institution: "", account: "", file: null });
       setImportPreview(null);
       setTransactionTool(null);
       setDataVersion((version) => version + 1);
       setNotice(`${importedRows} movimentações importadas${skippedRows ? ` e ${skippedRows} duplicadas ignoradas` : ""}${organizedPairs ? `; ${organizedPairs} transferências entre contas foram organizadas` : ""}. O arquivo original não foi armazenado.`);
     } catch (error) {
+      window.reportKontaError?.("BANK_IMPORT_FAILED", "bank_import", { fileType: extension || "unknown", operation: "import" });
       setNotice(error?.message || "Não foi possível importar o extrato.");
     } finally { setImporting(false); }
   };
@@ -2036,6 +2083,26 @@ export default function Dashboard() {
   const committedThisMonth = monthlyRecurringTotal + monthlyPendingInstallments;
   const safeToSpend = Math.max(0, Number(incomeProfile?.net_salary || income) - expenses - committedThisMonth);
   const budgetHealth = !budgetRows.length ? null : Math.max(0, Math.min(100, Math.round(100 - budgetRows.reduce((score, item) => score + Math.max(0, item.percentage - 100), 0) / budgetRows.length)));
+  const recurringCandidates = detectRecurringCandidates(liveData.transactions, liveData.obligations, now)
+    .filter((candidate) => candidate.direction === "expense").slice(0, 5);
+  const financialForecast = buildFinancialForecast({
+    currentBalance: balance, transactions: liveData.transactions, obligations: liveData.obligations,
+    installments: liveData.installments, incomeProfile, months: 6, referenceDate: now
+  });
+  const overdueCommitments = liveData.installments.filter((item) => !["paid", "cancelled"].includes(item.status) && new Date(`${item.due_date}T23:59:59`) < now).length
+    + liveData.obligations.filter((item) => item.status === "active" && new Date(`${item.next_due_date}T23:59:59`) < now).length;
+  const financialHealth = calculateFinancialHealth({
+    balance, monthlyIncome: Number(incomeProfile?.net_salary || income), monthlyExpenses: expenses + committedThisMonth,
+    recurringTotal: monthlyRecurringTotal, overdueCount: overdueCommitments,
+    hasEmergencyReserve: Boolean(savingsAccount && calculatedAccountBalance(savingsAccount) > 0)
+  });
+  const reconciliationInsight = reconcilingAccount && reconcileBalance.trim() !== "" ? explainReconciliation({
+    calculatedBalance: calculatedAccountBalance(reconcilingAccount),
+    informedBalance: parseBrazilianNumber(reconcileBalance),
+    unassignedTransactions: liveData.transactions.filter((entry) => !entry.account_id && entry.status !== "cancelled"),
+    pendingTransactions: liveData.transactions.filter((entry) => entry.account_id === reconcilingAccount.id && (entry.pending || entry.status === "pending")),
+    recentImports: liveData.imports.filter((item) => item.account_id === reconcilingAccount.id)
+  }) : null;
   const matchedTransactions = liveData.transactions.filter((entry) => {
     const matchesDirection = transactionDirection === "all" || entry.direction === transactionDirection;
     const query = transactionSearch.trim().toLocaleLowerCase("pt-BR");
@@ -2288,12 +2355,14 @@ export default function Dashboard() {
               </div>
               {importPreview && <section className="import-preview" aria-label="Prévia do extrato">
                 <div className="import-preview-head"><div><b>Nada foi salvo ainda</b><small>{importPreview.summary.total} movimentações · {new Date(importPreview.summary.firstDate).toLocaleDateString("pt-BR")} a {new Date(importPreview.summary.lastDate).toLocaleDateString("pt-BR")}</small></div><button type="button" onClick={()=>setImportPreview(null)}>Cancelar prévia</button></div>
+                <div className="import-inspection"><span><ShieldCheck size={14}/>{importPreview.inspection.profile} · confiança {importPreview.inspection.confidence}</span>{importPreview.inspection.warnings.map((warning)=><p key={warning}>{warning}</p>)}</div>
                 <div className="import-preview-summary"><span className="income"><small>Entradas ({importPreview.summary.incomingCount})</small><strong>{money(importPreview.summary.incomingTotal)}</strong></span><span className="expense"><small>Saídas ({importPreview.summary.outgoingCount})</small><strong>{money(importPreview.summary.outgoingTotal)}</strong></span></div>
                 <div className="import-preview-list">{importPreview.rows.slice(0, 8).map((row, index)=><div key={`${row.ref}-${index}`}><span><b>{row.description}</b><small>{new Date(row.date).toLocaleDateString("pt-BR")}</small></span><strong className={row.signed > 0 ? "positive" : "negative"}>{row.signed > 0 ? "+" : "−"}{money(Math.abs(row.signed))}</strong></div>)}</div>
                 {importPreview.rows.length > 8 && <small className="privacy-line">Mais {importPreview.rows.length - 8} movimentações serão importadas após a confirmação.</small>}
               </section>}
               <small className="privacy-line"><ShieldCheck size={13}/> Somente data, descrição e valor normalizados são salvos na sua conta.</small>
               <button type="button" className="organize-imports" disabled={organizingImports} onClick={organizeImportedTransfers}>{organizingImports ? "Revisando extratos..." : "Organizar transferências já importadas"}</button>
+              {liveData.imports.length > 0 && <div className="import-history"><b>Últimas importações</b>{liveData.imports.slice(0, 5).map((item)=><article key={item.id}><span><strong>{item.institution_name || "Banco"} · {item.account_label || "Conta"}</strong><small>{item.period_start && item.period_end ? `${new Date(`${item.period_start}T12:00:00`).toLocaleDateString("pt-BR")} a ${new Date(`${item.period_end}T12:00:00`).toLocaleDateString("pt-BR")}` : new Date(item.imported_at).toLocaleDateString("pt-BR")}</small></span><span><strong>{item.imported_rows} importadas</strong><small>{item.skipped_rows} duplicadas · {item.organized_transfer_pairs || 0} transferências</small></span></article>)}</div>}
             </form>}
             {transactionTool === "rules" && <section className="panel category-rules-panel transaction-tool">
               <div className="panel-head"><div><h3>Regras automáticas de categoria</h3><p>Exemplo: quando a descrição contiver “iFood”, usar “Alimentação”.</p></div><Sparkles size={21}/></div>
@@ -2364,6 +2433,18 @@ export default function Dashboard() {
               <article className="report-summary"><small>Maior categoria</small><strong>{categoryReportData[0]?.name || "—"}</strong><span>{categoryReportData[0] ? displayMoney(categoryReportData[0].value) : "Sem gastos"}</span></article>
               <article className="report-summary primary"><small>Saldo registrado</small><strong>{displayMoney(balance)}</strong><span>Receitas menos despesas</span></article>
             </div>
+            <div className="financial-intelligence-grid">
+              <section className="panel health-diagnostic">
+                <div className="panel-head"><div><h3>Saúde financeira</h3><p>Diagnóstico explicável usando somente seus dados cadastrados.</p></div><span className={`health-score ${financialHealth.score < 50 ? "danger" : financialHealth.score < 75 ? "warning" : "good"}`}>{financialHealth.score}/100</span></div>
+                <div className="health-findings">{financialHealth.findings.map((finding)=><div className={finding.level} key={finding.text}><span/>{finding.text}</div>)}</div>
+                <small>{financialHealth.commitmentRatio === null ? "Comprometimento indisponível sem renda." : `${Math.round(financialHealth.commitmentRatio)}% da renda comprometida com gastos recorrentes.`}</small>
+              </section>
+              <section className="panel forecast-panel">
+                <div className="panel-head"><div><h3>Previsão dos próximos 6 meses</h3><p>Renda, média variável, assinaturas e parcelas já conhecidas.</p></div><TrendingUp size={20}/></div>
+                <div className="forecast-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={financialForecast.rows} margin={{top:10,right:8,left:-18,bottom:0}}><defs><linearGradient id="forecastFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#168b61" stopOpacity={0.32}/><stop offset="100%" stopColor="#168b61" stopOpacity={0.02}/></linearGradient></defs><CartesianGrid vertical={false} stroke="#edf0ed"/><XAxis dataKey="label" axisLine={false} tickLine={false}/><YAxis axisLine={false} tickLine={false} tick={{fontSize:9}}/><Tooltip formatter={(value)=>money(value)}/><Area type="monotone" dataKey="balance" name="Saldo projetado" stroke="#168b61" strokeWidth={2.5} fill="url(#forecastFill)"/></AreaChart></ResponsiveContainer></div>
+                <div className="forecast-caption"><span>Média variável <b>{displayMoney(financialForecast.averageVariableExpense)}</b></span><span>Saldo em 6 meses <b className={financialForecast.endingBalance < 0 ? "negative" : "positive"}>{displayMoney(financialForecast.endingBalance)}</b></span></div>
+              </section>
+            </div>
             <div className="report-grid">
               <section className="panel category-chart-panel">
                 <div className="panel-head"><div><h3>Gastos por categoria</h3><p>Comida, eletrônicos, boletos e outras categorias</p></div><LayoutGrid size={20}/></div>
@@ -2412,6 +2493,12 @@ export default function Dashboard() {
                 <small>Após a compra: {money(simulatedBalanceAfterPurchase)}. {simulatedCount > 1 ? `Ainda ficarão ${simulatedCount - 1} parcelas de ${money(simulatedMonthly)} nos meses seguintes. ` : ""}A projeção reserva cobranças e parcelas pendentes até o fim deste mês; gastos variáveis futuros não estão incluídos.</small>
               </section>
             </div>
+            {recurringCandidates.length > 0 && <section className="panel recurring-detection">
+              <div className="panel-head"><div><h3>Recorrências encontradas</h3><p>A Konta comparou datas e valores semelhantes. Nada será criado sem sua confirmação.</p></div><Sparkles size={20}/></div>
+              <div className="recurring-candidate-list">{recurringCandidates.map((candidate)=><article key={`${candidate.merchant}-${candidate.amount}`}>
+                <span><CalendarRange size={18}/></span><div><b>{candidate.title}</b><small>{candidate.occurrences} ocorrências · próxima estimativa {new Date(`${candidate.nextDueDate}T12:00:00`).toLocaleDateString("pt-BR")} · confiança {candidate.confidence}%</small></div><strong>{displayMoney(candidate.amount)}</strong><button type="button" disabled={recurringSaving} onClick={()=>acceptRecurringCandidate(candidate)}>Confirmar mensal</button>
+              </article>)}</div>
+            </section>}
             <form className="panel installment-form" onSubmit={createInstallmentPlan}>
               <div className="panel-head"><div><h3>Novo parcelamento</h3><p>O valor total é dividido em centavos exatos, sem diferença no fechamento.</p></div><Plus size={20}/></div>
               <div className="installment-fields">
@@ -2505,7 +2592,8 @@ export default function Dashboard() {
             <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA gratuita"}</button></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.6</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.7</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>
@@ -2531,6 +2619,7 @@ export default function Dashboard() {
           <div className="reconciliation-current"><span><small>Saldo calculado</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
           <label>Saldo exibido no banco<input inputMode="decimal" value={reconcileBalance} onChange={(event)=>setReconcileBalance(event.target.value)} placeholder="0,00"/></label>
           <label>Observação opcional<input value={reconcileNote} maxLength="240" onChange={(event)=>setReconcileNote(event.target.value)} placeholder="Ex.: conferido pelo aplicativo do banco"/></label>
+          {reconciliationInsight && <div className="reconciliation-explanation"><b>Por que pode existir essa diferença?</b>{reconciliationInsight.causes.map((cause)=><p key={cause}>{cause}</p>)}</div>}
           <button className="auth-submit" disabled={reconcileSaving}>{reconcileSaving ? "Conferindo…" : "Confirmar saldo e registrar diferença"}</button>
           <small className="secure-caption"><ShieldCheck size={12}/> Saldo e histórico são gravados juntos ou a operação é cancelada.</small>
         </form>
@@ -2614,6 +2703,7 @@ export default function Dashboard() {
             <label>Data<input type="date" value={editingEntry.date} onChange={e=>setEditingEntry({...editingEntry,date:e.target.value})}/></label>
             <label>Situação<select value={editingEntry.status} onChange={e=>setEditingEntry({...editingEntry,status:e.target.value})}><option value="settled">Pago/recebido</option><option value="pending">Pendente</option><option value="cancelled">Cancelado</option></select></label>
           </div>
+          <label className="learn-category-check"><input type="checkbox" checked={editingEntry.learnCategory} onChange={e=>setEditingEntry({...editingEntry,learnCategory:e.target.checked})}/><span>Aprender esta categoria para descrições parecidas no futuro</span></label>
           <button className="auth-submit" disabled={editEntrySaving}>{editEntrySaving ? "Salvando..." : "Salvar correção"}</button>
         </form>
       </div>}
