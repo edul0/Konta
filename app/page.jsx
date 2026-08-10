@@ -518,7 +518,10 @@ export default function Dashboard() {
       const reply = error
         ? "Não consegui analisar seus dados agora. Tente novamente em alguns instantes."
         : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
-      setMessages((m) => [...m, { from: "ai", text: reply }]);
+      setMessages((m) => [...m, {
+        from: "ai", text: reply,
+        basis: !error && Array.isArray(data?.basis) ? `Base consultada em ${new Date(`${data.referenceDate}T12:00:00`).toLocaleDateString("pt-BR")}: ${data.basis.join(" · ")}` : ""
+      }]);
     } catch {
       setMessages((m) => [...m, { from: "ai", text: "Perdi a conexão durante a análise. Confira sua internet e tente de novo." }]);
     } finally {
@@ -2406,7 +2409,7 @@ export default function Dashboard() {
               <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA gratuita" : "Verificando…"}</button>
               <small>Registrar gastos e fazer simulações simples continuam locais e não precisam dessa autorização.</small>
             </div>}
-            {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}<small>Agora</small></div>)}
+            {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}{m.basis && <em className="ai-basis"><ShieldCheck size={12}/>{m.basis}</em>}<small>Agora</small></div>)}
             {aiThinking && <div className="bubble ai typing-bubble">Analisando seus dados com segurança…<small>Agora</small></div>}
             <div className="quick-replies">
               {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} disabled={aiThinking} onClick={() => send(q)}>{q}</button>)}

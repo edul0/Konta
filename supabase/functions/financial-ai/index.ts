@@ -322,5 +322,13 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
     }
   });
   if (auditResult.error) console.error("financial-ai audit failed", auditResult.error.code);
-  return json({ answer, model: MODEL, privacy: "minimized_context" });
+  const basis = [
+    `${transactionResult.data?.length || 0} lançamentos dos últimos 12 meses`,
+    `${accounts.length} contas cadastradas`,
+    `${pendingInstallments.length} parcelas pendentes`,
+    `${obligations.length} compromissos recorrentes`,
+    `${budgets.length} limites mensais`,
+    `${goals.length} metas`
+  ];
+  return json({ answer, model: MODEL, privacy: "minimized_context", referenceDate: today, basis });
 });
