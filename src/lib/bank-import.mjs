@@ -35,7 +35,7 @@ function normalizeHeader(value) {
 
 function normalizeDate(value) {
   const raw = String(value || "").replace(/^['"]|['"]$/g, "").trim();
-  const br = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{2}|\d{4})/);
+  const br = raw.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})(?!\d)/);
   if (br) {
     const year = br[3].length === 2 ? 2000 + Number(br[3]) : Number(br[3]);
     return `${year}-${String(br[2]).padStart(2, "0")}-${String(br[1]).padStart(2, "0")}T12:00:00.000Z`;

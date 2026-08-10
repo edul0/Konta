@@ -11,6 +11,12 @@ test("importa CSV de conta do Nubank", () => {
   ]);
 });
 
+test("preserva o ano com quatro dígitos em datas brasileiras do Nubank", () => {
+  const csv = "Data,Valor,Identificador,Descrição\n10/08/2026,-6.00,abc,PIX QR CODE ESTATICO";
+  const rows = parseBankFile(csv, "csv", "Nubank");
+  assert.equal(rows[0].date, "2026-08-10T12:00:00.000Z");
+});
+
 test("importa CSV de cartão do Nubank como despesa", () => {
   const rows = parseBankFile("date,title,amount\n2026-08-01,Lanche,25.50", "csv", "Nubank");
   assert.equal(rows[0].signed, -25.5);
