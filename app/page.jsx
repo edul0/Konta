@@ -7,7 +7,7 @@ import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } f
 import { categoryForDescription } from "../src/lib/category-rules.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
-import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant } from "../src/lib/financial-intelligence.mjs";
+import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant, suggestMonthlyBudgets } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
@@ -238,6 +238,8 @@ export default function Dashboard() {
   const [simulation, setSimulation] = useState({ amount: "", installments: 1 });
   const [budgetSaving, setBudgetSaving] = useState(false);
   const [budgetForm, setBudgetForm] = useState({ category: "Alimentação", limit: "" });
+  const [budgetSuggestions, setBudgetSuggestions] = useState([]);
+  const [budgetPlanning, setBudgetPlanning] = useState(false);
   const [transactionSearch, setTransactionSearch] = useState("");
   const [transactionDirection, setTransactionDirection] = useState("all");
   const [transactionTool, setTransactionTool] = useState(null);
@@ -1203,6 +1205,54 @@ export default function Dashboard() {
     if (error) { setNotice("Não foi possível remover esse limite."); return; }
     setDataVersion((version) => version + 1);
     setNotice("Limite removido.");
+  };
+
+  const upsertBudgetRows = async (rows, successMessage) => {
+    if (!rows.length) return;
+    setBudgetPlanning(true);
+    const { data: userData } = await supabase.auth.getUser();
+    const month = new Date();
+    month.setDate(1);
+    const payload = rows.map((item) => ({
+      user_id: userData.user?.id,
+      month: month.toISOString().slice(0, 10),
+      category: item.category,
+      limit_amount: Number(item.limit),
+      updated_at: new Date().toISOString()
+    }));
+    const { error } = await supabase.from("monthly_budgets").upsert(payload, { onConflict: "user_id,month,category" });
+    setBudgetPlanning(false);
+    if (error) { setNotice("Não foi possível aplicar o planejamento."); return; }
+    setBudgetSuggestions([]);
+    setDataVersion((version) => version + 1);
+    setNotice(successMessage);
+  };
+
+  const generateBudgetSuggestions = async () => {
+    setBudgetPlanning(true);
+    const start = new Date();
+    start.setMonth(start.getMonth() - 3, 1);
+    const { data, error } = await supabase.from("transactions")
+      .select("direction,amount,category,occurred_at,pending,status,movement_type")
+      .gte("occurred_at", start.toISOString()).order("occurred_at", { ascending: false }).limit(2000);
+    setBudgetPlanning(false);
+    if (error) { setNotice("Não foi possível analisar o histórico agora."); return; }
+    const suggestions = suggestMonthlyBudgets(data || [], new Date());
+    setBudgetSuggestions(suggestions);
+    setNotice(suggestions.length ? "Sugestões calculadas. Revise antes de aplicar." : "Ainda não há histórico suficiente para sugerir limites.");
+  };
+
+  const copyPreviousMonthBudgets = async () => {
+    const previous = new Date();
+    previous.setMonth(previous.getMonth() - 1, 1);
+    setBudgetPlanning(true);
+    const { data, error } = await supabase.from("monthly_budgets").select("category,limit_amount")
+      .eq("month", previous.toISOString().slice(0, 10)).order("category");
+    setBudgetPlanning(false);
+    if (error) { setNotice("Não foi possível consultar o mês anterior."); return; }
+    if (!data?.length) { setNotice("O mês anterior não possui limites para copiar."); return; }
+    if (!window.confirm(`Copiar ${data.length} limite(s) do mês anterior? Categorias iguais serão atualizadas.`)) return;
+    await upsertBudgetRows(data.map((item) => ({ category: item.category, limit: Number(item.limit_amount) })), "Planejamento do mês anterior copiado.");
   };
 
   const saveAccount = async (event) => {
@@ -2400,7 +2450,7 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Orçamento" && <div className="budget-page">
-            <div className="section-toolbar"><div><h2>Orçamento do mês</h2><p>Acompanhe primeiro o resumo e abra o cadastro apenas quando quiser criar um limite.</p></div><div className="toolbar-actions"><span className="result-count">{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span><button className="section-action" onClick={()=>setBudgetFormOpen((open)=>!open)}><Plus size={16}/>{budgetFormOpen ? "Fechar" : "Novo limite"}</button></div></div>
+            <div className="section-toolbar"><div><h2>Orçamento do mês</h2><p>Acompanhe primeiro o resumo e abra o cadastro apenas quando quiser criar um limite.</p></div><div className="toolbar-actions"><span className="result-count">{now.toLocaleDateString("pt-BR",{month:"long",year:"numeric"})}</span><button className="section-action secondary" disabled={budgetPlanning} onClick={copyPreviousMonthBudgets}><History size={16}/>Copiar anterior</button><button className="section-action secondary" disabled={budgetPlanning} onClick={generateBudgetSuggestions}><Sparkles size={16}/>{budgetPlanning ? "Analisando..." : "Sugerir limites"}</button><button className="section-action" onClick={()=>setBudgetFormOpen((open)=>!open)}><Plus size={16}/>{budgetFormOpen ? "Fechar" : "Novo limite"}</button></div></div>
             <div className="budget-summary-grid">
               <article className="budget-summary primary"><small>Livre para gastar</small><strong>{displayMoney(safeToSpend)}</strong><span>Após gastos, assinaturas e parcelas pendentes</span></article>
               <article className="budget-summary"><small>Limites definidos</small><strong>{displayMoney(budgetLimitTotal)}</strong><span>{budgetRows.length} categorias acompanhadas</span></article>
@@ -2415,6 +2465,11 @@ export default function Dashboard() {
                 <button className="auth-submit import-button" disabled={budgetSaving}>{budgetSaving ? "Salvando..." : "Definir limite"}</button>
               </div>
             </form>}
+            {budgetSuggestions.length > 0 && <section className="panel budget-suggestions">
+              <div className="panel-head"><div><h3>Planejamento sugerido</h3><p>Média dos três meses anteriores com 10% de margem. Nada é salvo sem sua confirmação.</p></div><button className="section-action" disabled={budgetPlanning} onClick={()=>upsertBudgetRows(budgetSuggestions, "Limites sugeridos aplicados ao mês atual.")}>Aplicar todos</button></div>
+              <div className="suggestion-list">{budgetSuggestions.map((item)=><article key={item.category}><div><b>{item.category}</b><small>Média {displayMoney(item.average)} · confiança {item.confidence}</small></div><strong>{displayMoney(item.limit)}</strong><button disabled={budgetPlanning} onClick={()=>upsertBudgetRows([item], `Limite de ${item.category} aplicado.`)}>Aplicar</button></article>)}</div>
+              <button className="text-button" onClick={()=>setBudgetSuggestions([])}>Descartar sugestões</button>
+            </section>}
             <section className="panel budget-control">
               <div className="panel-head"><div><h3>Controle por categoria</h3><p>Comparação entre gasto real e limite planejado.</p></div>{budgetHealth !== null && <span className={`budget-health ${budgetHealth < 70 ? "warning" : ""}`}>Saúde {budgetHealth}/100</span>}</div>
               <div className="budget-list">{budgetRows.map((item)=><article className="budget-row" key={item.id}>

@@ -137,3 +137,34 @@ export function explainReconciliation({ calculatedBalance = 0, informedBalance =
   if (Math.abs(difference) < 0.01) causes.push("Os saldos conferem; nenhuma diferença foi encontrada.");
   return { difference, causes };
 }
+
+export function suggestMonthlyBudgets(transactions = [], referenceDate = new Date(), bufferRate = 0.1) {
+  const start = new Date(referenceDate.getFullYear(), referenceDate.getMonth() - 3, 1);
+  const end = new Date(referenceDate.getFullYear(), referenceDate.getMonth(), 1);
+  const categories = new Map();
+  for (const entry of transactions.filter(activeTransaction)) {
+    const date = new Date(entry.occurred_at);
+    if (entry.direction !== "expense" || !Number.isFinite(date.getTime()) || date < start || date >= end) continue;
+    const category = String(entry.category || "Outros").trim() || "Outros";
+    const key = category.toLocaleLowerCase("pt-BR");
+    const current = categories.get(key) || { category, months: new Map(), occurrences: 0 };
+    const month = monthKey(date);
+    current.months.set(month, (current.months.get(month) || 0) + Number(entry.amount || 0));
+    current.occurrences += 1;
+    categories.set(key, current);
+  }
+  return [...categories.values()].map((item) => {
+    const values = [...item.months.values()];
+    const average = values.reduce((sum, value) => sum + value, 0) / values.length;
+    const buffered = average * (1 + Math.max(0, Math.min(0.5, bufferRate)));
+    return {
+      category: item.category,
+      average: Math.round(average * 100) / 100,
+      limit: Math.max(10, Math.ceil(buffered / 10) * 10),
+      months: values.length,
+      occurrences: item.occurrences,
+      confidence: values.length >= 3 ? "alta" : values.length === 2 ? "média" : "inicial"
+    };
+  }).filter((item) => item.average > 0)
+    .sort((a, b) => b.average - a.average);
+}

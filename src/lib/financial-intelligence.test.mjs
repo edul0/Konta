@@ -1,6 +1,6 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation } from "./financial-intelligence.mjs";
+import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, suggestMonthlyBudgets } from "./financial-intelligence.mjs";
 
 test("detecta assinatura mensal por intervalo e valor semelhantes", () => {
   const candidates = detectRecurringCandidates([
@@ -36,4 +36,17 @@ test("explica diferença de conciliação sem inventar lançamentos", () => {
   const result = explainReconciliation({ calculatedBalance: 80, informedBalance: 100, unassignedTransactions: [{ direction: "income", amount: 20 }], pendingTransactions: [], recentImports: [{}] });
   assert.equal(result.difference, 20);
   assert.match(result.causes[0], /sem conta/);
+});
+
+test("sugere limites mensais usando somente meses anteriores", () => {
+  const transactions = [
+    { direction: "expense", amount: 100, category: "Alimentação", occurred_at: "2026-05-10T12:00:00Z" },
+    { direction: "expense", amount: 200, category: "Alimentação", occurred_at: "2026-06-10T12:00:00Z" },
+    { direction: "expense", amount: 300, category: "Alimentação", occurred_at: "2026-07-10T12:00:00Z" },
+    { direction: "expense", amount: 999, category: "Alimentação", occurred_at: "2026-08-01T12:00:00Z" }
+  ];
+  const [suggestion] = suggestMonthlyBudgets(transactions, new Date("2026-08-10T12:00:00Z"));
+  assert.equal(suggestion.average, 200);
+  assert.equal(suggestion.limit, 230);
+  assert.equal(suggestion.confidence, "alta");
 });
