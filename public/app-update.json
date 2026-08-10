@@ -1,0 +1,17 @@
+{
+  "versionName": "1.0.0-beta.6",
+  "versionCode": 6,
+  "minimumVersionCode": 6,
+  "mandatory": false,
+  "title": "Konta Beta 6 disponível",
+  "message": "Atualize para receber o novo sistema seguro de atualizações e a tela de novidades.",
+  "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
+  "sha256": "c769953ee66e438f293ae59982d1229efc50a43adc1eba50ca772caa344d8790",
+  "publishedAt": "2026-08-10T00:00:00-03:00",
+  "releaseNotes": [
+    "Verificação automática de atualizações ao abrir e retornar ao aplicativo.",
+    "Download seguro servido pelo domínio oficial da Konta.",
+    "Tela O que há de novo exibida após cada mudança de versão.",
+    "Consulta da versão e das melhorias nas Configurações."
+  ]
+}
