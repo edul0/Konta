@@ -260,6 +260,25 @@ export default function Dashboard() {
   }, [authenticated]);
 
   useEffect(() => {
+    if (!authenticated || !supabase) return;
+    const recordAcceptance = async () => {
+      const { data: userData } = await supabase.auth.getUser();
+      if (!userData.user) return;
+      const pending = localStorage.getItem("konta-legal-acceptance-pending") === LEGAL_VERSION;
+      const existing = await supabase.from("legal_acceptances").select("id")
+        .eq("terms_version", LEGAL_VERSION).eq("privacy_version", LEGAL_VERSION).maybeSingle();
+      if (!existing.data && pending) {
+        await supabase.from("legal_acceptances").insert({
+          user_id: userData.user.id, terms_version: LEGAL_VERSION, privacy_version: LEGAL_VERSION,
+          source: Capacitor.isNativePlatform() ? (Capacitor.getPlatform() === "ios" ? "ios" : "android") : "web"
+        });
+      }
+      localStorage.removeItem("konta-legal-acceptance-pending");
+    };
+    recordAcceptance();
+  }, [authenticated]);
+
+  useEffect(() => {
     const protectWhenHidden = () => setPrivacyScreen(document.visibilityState !== "visible");
     document.addEventListener("visibilitychange", protectWhenHidden);
     let appStateListener;
@@ -791,6 +810,7 @@ export default function Dashboard() {
       else setAuthMessage("Enviamos um link seguro. Use somente o e-mail mais recente para criar uma nova senha.");
       return;
     }
+    if (authMode === "signup") localStorage.setItem("konta-legal-acceptance-pending", LEGAL_VERSION);
     const result = authMode === "login"
       ? await supabase.auth.signInWithPassword({ email, password })
       : await supabase.auth.signUp({
@@ -802,6 +822,7 @@ export default function Dashboard() {
         });
     setAuthLoading(false);
     if (result.error) {
+      if (authMode === "signup") localStorage.removeItem("konta-legal-acceptance-pending");
       setAuthError(result.error.message);
       return;
     }
