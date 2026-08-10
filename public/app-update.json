@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.10",
-  "versionCode": 10,
-  "minimumVersionCode": 9,
+  "versionName": "1.0.0-beta.11",
+  "versionCode": 11,
+  "minimumVersionCode": 10,
   "mandatory": false,
-  "title": "Konta Beta 10 disponível",
-  "message": "Atualize normalmente por cima da Beta 9. A Caixinha agora fica separada do saldo cadastrado disponível.",
+  "title": "Correção urgente Beta 11",
+  "message": "Instale por cima da Beta 10, sem desinstalar. Esta versão corrige a tela branca após o login e preserva seus dados.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "84a732a217c08e8666e9a921d4372dcc468120e257af2ab83bdcaaf6625fbd0f",
-  "publishedAt": "2026-08-10T16:45:00-03:00",
+  "sha256": "37c430e29309fa70a60f564e5eeef513b928fcfe74464269840e711cb981d54b",
+  "publishedAt": "2026-08-10T17:30:00-03:00",
   "releaseNotes": [
-    "A Caixinha não entra mais no saldo cadastrado disponível.",
-    "Simulações, previsões, alertas e a Konta IA ignoram a reserva ao calcular gastos.",
-    "Reserva, aportes e retiradas aparecem somente na aba Caixinha.",
-    "Contas do dia a dia não exibem mais a reserva misturada.",
-    "A Konta deixa claro que controla dados cadastrados e não é um banco."
+    "Corrigida a variável ausente que deixava a tela branca após o login.",
+    "A separação da Caixinha continua ativa e fora do saldo disponível.",
+    "Nova tela de recuperação evita falhas silenciosas totalmente brancas.",
+    "Nova análise automática detecta variáveis indefinidas antes da entrega.",
+    "Nenhum dado financeiro é removido durante a atualização."
   ]
 }

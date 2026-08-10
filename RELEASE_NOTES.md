@@ -1,3 +1,19 @@
+# Konta 1.0.0 Beta 11
+
+## Correção urgente
+
+- Corrigida a referência ausente que causava tela branca após o login na Beta 10.
+- A separação da Caixinha permanece ativa e fora do saldo cadastrado disponível.
+- Adicionada uma tela de recuperação para evitar falhas silenciosas totalmente brancas.
+- Adicionada análise automática de variáveis indefinidas antes do build e da entrega.
+- Nenhum dado financeiro é removido durante esta atualização.
+
+## Atualização
+
+A Beta 11 usa a mesma assinatura definitiva da Beta 10 e pode ser instalada normalmente por cima dela. Não desinstale o aplicativo.
+
+---
+
 # Konta 1.0.0 Beta 10
 
 ## Novidades
