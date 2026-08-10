@@ -14,6 +14,23 @@ test("calcula saldo usando apenas movimentações liquidadas", () => {
   assert.equal(result.total, 1400);
 });
 
+test("não duplica movimentações sem conta no patrimônio conciliado", () => {
+  const result = calculateBalances({
+    accounts: [
+      { id: "bradesco", account_type: "checking", current_balance: 80.10, balance_updated_at: "2026-08-10T10:00:00Z" },
+      { id: "nubank", account_type: "checking", current_balance: 0.17, balance_updated_at: "2026-08-10T10:00:00Z" },
+      { id: "caixinha", account_type: "savings", current_balance: 502.12, balance_updated_at: "2026-08-10T10:00:00Z" }
+    ],
+    transactions: [
+      { account_id: null, direction: "expense", amount: 55, status: "settled", pending: false },
+      { account_id: null, direction: "expense", amount: 390.04, status: "settled", pending: false }
+    ]
+  });
+  assert.equal(result.accountsBalance, 582.39);
+  assert.equal(result.unassignedBalance, -445.04);
+  assert.equal(result.total, 582.39);
+});
+
 test("simula parcelas e compromissos sem descontar a compra inteira no primeiro mês", () => {
   const result = simulatePurchase({ currentBalance: 2000, purchaseAmount: 1200, installments: 6, pendingCommitments: 500 });
   assert.equal(result.installmentAmount, 200);

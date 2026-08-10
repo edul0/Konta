@@ -13,7 +13,11 @@ export function calculateBalances(data) {
   }, 0);
   const unassignedBalance = transactions.filter((entry) => !entry.account_id && entry.movement_type !== "transfer").reduce((sum, entry) =>
     sum + (entry.direction === "income" ? Number(entry.amount) : -Number(entry.amount)), 0);
-  return { accountsBalance, unassignedBalance, total: accountsBalance + unassignedBalance };
+  // When accounts exist, their reconciled balances are the source of truth for
+  // net worth. Unassigned entries remain available to reports, but adding them
+  // here would count movements already reflected by the bank a second time.
+  const total = assetAccounts.length > 0 ? accountsBalance : unassignedBalance;
+  return { accountsBalance, unassignedBalance, total };
 }
 
 export function simulatePurchase({ currentBalance = 0, purchaseAmount = 0, installments = 1, pendingCommitments = 0 }) {
