@@ -128,6 +128,39 @@ function buildFinancialAlerts(data) {
       target: "Orçamento"
     });
   }
+  const nextThirtyDays = new Date(today);
+  nextThirtyDays.setDate(nextThirtyDays.getDate() + 30);
+  const upcomingObligations = (data.obligations || []).filter((item) => {
+    const due = new Date(`${item.next_due_date}T00:00:00`);
+    return item.status === "active" && due >= today && due <= nextThirtyDays;
+  }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  const upcomingInstallments = (data.installments || []).filter((item) => {
+    const due = new Date(`${item.due_date}T00:00:00`);
+    return !["paid", "cancelled"].includes(item.status) && due >= today && due <= nextThirtyDays;
+  }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+  if ((data.accounts || []).length) {
+    const registeredBalance = calculateBalances(data).total;
+    const projectedBalance = registeredBalance - upcomingObligations - upcomingInstallments;
+    if (projectedBalance < 0) alerts.push({
+      key: `negative-projection:${today.toISOString().slice(0, 10)}`,
+      type: "danger",
+      title: "Risco de saldo negativo nos próximos 30 dias",
+      body: `Projeção de ${money(projectedBalance)} após ${money(upcomingObligations + upcomingInstallments)} em compromissos`,
+      target: "Planejamento"
+    });
+  }
+  const seenTransactions = new Map();
+  for (const entry of data.transactions || []) {
+    if (entry.status === "cancelled" || entry.movement_type === "transfer") continue;
+    const description = String(entry.description || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/\s+/g, " ").trim();
+    const key = `${String(entry.occurred_at).slice(0, 10)}|${entry.direction}|${Number(entry.amount).toFixed(2)}|${description}`;
+    const previous = seenTransactions.get(key);
+    if (previous) {
+      alerts.push({ key: `possible-duplicate:${previous.id}:${entry.id}`, type: "warning", title: "Possível lançamento duplicado", body: `${entry.description} · ${money(Number(entry.amount))}`, target: "Transações" });
+      break;
+    }
+    seenTransactions.set(key, entry);
+  }
   return alerts.sort((a, b) => (a.type === "danger" ? -1 : 1) - (b.type === "danger" ? -1 : 1)).slice(0, 30);
 }
 
