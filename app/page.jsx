@@ -9,7 +9,7 @@ import { calculateBalances, simulatePurchase } from "../src/lib/financial-simula
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
   CheckCircle2, CircleDollarSign, CreditCard, Eye, EyeOff, Home, Landmark, LayoutGrid,
-  Fingerprint, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
+  Fingerprint, History, LockKeyhole, Mail, MessageCircle, MoreHorizontal, PiggyBank,
   Download, FileUp, Moon, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Sun, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
@@ -27,6 +27,14 @@ const getNativeAuthCallbackUrl = (recovery = false) =>
 function money(value) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(value);
 }
+
+const auditEntityLabels = {
+  transactions: "Movimentação", financial_accounts: "Conta", financial_goals: "Meta",
+  recurring_obligations: "Compromisso recorrente", monthly_budgets: "Orçamento",
+  installment_plans: "Parcelamento", installments: "Parcela", bank_imports: "Importação bancária",
+  income_profiles: "Renda e benefícios"
+};
+const auditActionLabels = { created: "criado", updated: "alterado", deleted: "excluído" };
 
 async function sha256(value) {
   const bytes = new TextEncoder().encode(value);
@@ -255,6 +263,9 @@ export default function Dashboard() {
   const [privacyScreen, setPrivacyScreen] = useState(false);
   const [iosInstallGuide, setIosInstallGuide] = useState(false);
   const [legalAccepted, setLegalAccepted] = useState(false);
+  const [auditHistory, setAuditHistory] = useState([]);
+  const [auditHistoryLoading, setAuditHistoryLoading] = useState(false);
+  const [legalAcceptanceRecord, setLegalAcceptanceRecord] = useState(null);
   const [legalReturnView, setLegalReturnView] = useState(() => Capacitor.isNativePlatform() ? "auth" : "landing");
   const [installmentForm, setInstallmentForm] = useState({ title: "", category: "", total: "", count: 2, firstDueDate: "" });
   const [budgetFormOpen, setBudgetFormOpen] = useState(false);
@@ -292,6 +303,26 @@ export default function Dashboard() {
     window.addEventListener("popstate", syncPublicRoute);
     return () => window.removeEventListener("popstate", syncPublicRoute);
   }, [authenticated]);
+
+  useEffect(() => {
+    if (!authenticated || active !== "Configurações" || !supabase) return;
+    let mounted = true;
+    setAuditHistoryLoading(true);
+    Promise.all([
+      supabase.from("financial_audit_events")
+        .select("id,entity_type,entity_id,action,occurred_at")
+        .order("occurred_at", { ascending: false }).limit(20),
+      supabase.from("legal_acceptances")
+        .select("terms_version,privacy_version,source,accepted_at")
+        .order("accepted_at", { ascending: false }).limit(1).maybeSingle()
+    ]).then(([historyResult, legalResult]) => {
+      if (!mounted) return;
+      setAuditHistory(historyResult.error ? [] : historyResult.data || []);
+      setLegalAcceptanceRecord(legalResult.error ? null : legalResult.data);
+      setAuditHistoryLoading(false);
+    });
+    return () => { mounted = false; };
+  }, [authenticated, active, dataVersion]);
 
   useEffect(() => {
     if (!authenticated || !supabase) return;
@@ -853,9 +884,14 @@ export default function Dashboard() {
       : await supabase.auth.signUp({
           email,
           password,
-          options: Capacitor.isNativePlatform()
-            ? { emailRedirectTo: getNativeAuthCallbackUrl() }
-            : { emailRedirectTo: WEB_AUTH_CALLBACK_URL }
+          options: {
+            emailRedirectTo: Capacitor.isNativePlatform() ? getNativeAuthCallbackUrl() : WEB_AUTH_CALLBACK_URL,
+            data: {
+              accepted_terms_version: LEGAL_VERSION,
+              accepted_privacy_version: LEGAL_VERSION,
+              legal_acceptance_source: Capacitor.isNativePlatform() ? (Capacitor.getPlatform() === "ios" ? "ios" : "android") : "web"
+            }
+          }
         });
     setAuthLoading(false);
     if (result.error) {
@@ -2321,6 +2357,10 @@ export default function Dashboard() {
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>
+            <article className="panel settings-card audit-history-card"><History size={24}/><div><h3>Histórico de segurança</h3><p>Registro somente para leitura das alterações financeiras feitas na sua conta.</p>
+              {legalAcceptanceRecord && <div className="legal-proof"><ShieldCheck size={15}/><span><b>Termos e privacidade aceitos</b><small>Versão {legalAcceptanceRecord.terms_version} · {new Date(legalAcceptanceRecord.accepted_at).toLocaleString("pt-BR")} · {legalAcceptanceRecord.source}</small></span></div>}
+              {auditHistoryLoading ? <div className="audit-empty">Carregando histórico protegido…</div> : <div className="audit-history-list">{auditHistory.map((event)=><div key={event.id}><span className={`audit-action ${event.action}`}>{event.action === "created" ? <Plus size={13}/> : event.action === "deleted" ? <Trash2 size={13}/> : <Pencil size={13}/>}</span><span><b>{auditEntityLabels[event.entity_type] || event.entity_type} {auditActionLabels[event.action] || event.action}</b><small>{new Date(event.occurred_at).toLocaleString("pt-BR")}</small></span></div>)}{!auditHistory.length && <div className="audit-empty">Nenhuma alteração financeira registrada ainda.</div>}</div>}
+            </div></article>
             <article className="panel settings-card danger-settings"><Trash2 size={24}/><div><h3>Limpar dados financeiros</h3><p>Apaga contas, movimentações, parcelas, metas, orçamentos, renda, importações e histórico da IA. Seu login e nome são preservados.</p><button onClick={()=>{setClearDataConfirmation("");setClearDataModal(true);}}>Iniciar limpeza</button></div></article>
             <article className="panel settings-card danger-settings delete-account-card"><Trash2 size={24}/><div><h3>Excluir minha conta</h3><p>Remove definitivamente seu login, perfil e todos os dados vinculados. Esta ação não pode ser desfeita.</p><button onClick={()=>{setDeleteAccountConfirmation("");setDeleteAccountPassword("");setDeleteAccountModal(true);}}>Excluir conta do aplicativo</button></div></article>
           </div>}
