@@ -48,6 +48,21 @@ test("mantém a caixinha fora do saldo disponível", () => {
   assert.equal(result.total, 650);
 });
 
+test("transferência interna move saldo sem alterar o patrimônio", () => {
+  const result = calculateBalances({
+    accounts: [
+      { id: "origem", account_type: "checking", current_balance: 300 },
+      { id: "destino", account_type: "checking", current_balance: 100 }
+    ],
+    transactions: [
+      { account_id: "origem", direction: "expense", amount: 80, movement_type: "transfer", status: "settled", occurred_at: "2026-08-13T12:00:00Z" },
+      { account_id: "destino", direction: "income", amount: 80, movement_type: "transfer", status: "settled", occurred_at: "2026-08-13T12:00:00Z" }
+    ]
+  });
+  assert.equal(result.availableBalance, 400);
+  assert.equal(result.total, 400);
+});
+
 test("não soma novamente lançamentos que já existiam na conciliação", () => {
   const result = calculateBalances({
     accounts: [{ id: "a", account_type: "checking", current_balance: 582.39, balance_updated_at: "2026-08-10T10:51:00Z" }],

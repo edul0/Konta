@@ -1,12 +1,12 @@
 export const CURRENT_RELEASE = {
-  versionName: "1.0.0-beta.11",
-  versionCode: 11,
-  title: "Correção urgente da tela branca",
+  versionName: "1.0.0-beta.12",
+  versionCode: 12,
+  title: "Caixinha mais completa e app mais rápido",
   releaseNotes: [
-    "Corrigida a variável ausente que deixava a tela branca após o login.",
-    "A separação da Caixinha continua funcionando sem entrar no saldo disponível.",
-    "Nova tela de recuperação impede falhas silenciosas com tela totalmente branca.",
-    "Nova análise automática detecta variáveis indefinidas antes de cada entrega.",
-    "Seus dados permanecem preservados durante a atualização."
+    "Faça aportes e retiradas diretamente no menu Caixinha.",
+    "O dinheiro guardado continua fora do saldo disponível.",
+    "Transferências internas não duplicam receitas, despesas ou patrimônio.",
+    "Escolha entre várias contas de reserva em um seletor próprio.",
+    "Os gráficos agora carregam sob demanda para acelerar a abertura."
   ]
 };

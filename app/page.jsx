@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -16,7 +16,8 @@ import {
   Download, FileUp, Moon, Pencil, Plus, Search, Send, Settings, ShieldCheck, Sparkles, Sun, Target, TrendingUp,
   Trash2, Wallet, X
 } from "lucide-react";
-import { Area, AreaChart, Bar, BarChart, CartesianGrid, Cell, Pie, PieChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
+
+const FinancialCharts = lazy(() => import("../src/components/FinancialCharts.jsx"));
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
 const WEB_APP_URL = "https://konta-sable.vercel.app";
@@ -249,6 +250,10 @@ export default function Dashboard() {
   const [applyingCategoryRules, setApplyingCategoryRules] = useState(false);
   const [transferSaving, setTransferSaving] = useState(false);
   const [transferForm, setTransferForm] = useState({ from: "", to: "", amount: "", description: "Transferência entre contas", date: new Date().toISOString().slice(0, 10) });
+  const [selectedSavingsId, setSelectedSavingsId] = useState("");
+  const [savingsAction, setSavingsAction] = useState("contribution");
+  const [savingsTransfer, setSavingsTransfer] = useState({ accountId: "", amount: "", date: new Date().toISOString().slice(0, 10) });
+  const [savingsTransferSaving, setSavingsTransferSaving] = useState(false);
   const [accountSaving, setAccountSaving] = useState(false);
   const [accountFormOpen, setAccountFormOpen] = useState(false);
   const [editingAccountId, setEditingAccountId] = useState(null);
@@ -1034,6 +1039,30 @@ export default function Dashboard() {
     setTransactionTool(null);
     setDataVersion((version) => version + 1);
     setNotice("Transferência registrada sem alterar receitas ou despesas.");
+  };
+
+  const createSavingsTransfer = async (event) => {
+    event.preventDefault();
+    const reserveId = selectedSavingsId || savingsAccounts[0]?.id;
+    const amount = parseBrazilianNumber(savingsTransfer.amount);
+    if (!reserveId || !savingsTransfer.accountId || reserveId === savingsTransfer.accountId || amount <= 0) {
+      setNotice("Escolha uma conta do dia a dia e informe um valor maior que zero.");
+      return;
+    }
+    const contribution = savingsAction === "contribution";
+    setSavingsTransferSaving(true);
+    const { error } = await supabase.rpc("create_account_transfer", {
+      p_from_account_id: contribution ? savingsTransfer.accountId : reserveId,
+      p_to_account_id: contribution ? reserveId : savingsTransfer.accountId,
+      p_amount: amount,
+      p_description: contribution ? "Aporte na Caixinha" : "Retirada da Caixinha",
+      p_occurred_at: new Date(`${savingsTransfer.date}T12:00:00`).toISOString()
+    });
+    setSavingsTransferSaving(false);
+    if (error) { setNotice("Não foi possível registrar a movimentação da Caixinha."); return; }
+    setSavingsTransfer((value) => ({ ...value, amount: "" }));
+    setDataVersion((version) => version + 1);
+    setNotice(contribution ? "Aporte registrado sem alterar receitas ou despesas." : "Retirada registrada sem alterar receitas ou despesas.");
   };
 
   const openEntryEditor = (entry) => setEditingEntry({
@@ -2045,16 +2074,18 @@ export default function Dashboard() {
   });
   const income = monthEntries.filter(e => e.direction === "income").reduce((sum, e) => sum + Number(e.amount), 0);
   const expenses = monthEntries.filter(e => e.direction === "expense").reduce((sum, e) => sum + Number(e.amount), 0);
-  const { availableAccountsBalance, reservedBalance, availableBalance, unassignedBalance } = calculateBalances(liveData);
+  const { availableAccountsBalance, availableBalance, unassignedBalance } = calculateBalances(liveData);
   const balance = availableBalance;
   const calculatedAccountBalance = (account) => calculateBalances({ accounts: [account], transactions: liveData.transactions }).total;
   const calculatedCardUsage = (account) => buildCreditCardSummary(account, liveData.transactions, now).usedLimit;
   const selectedCardSummary = selectedCard ? buildCreditCardSummary(selectedCard, liveData.transactions, now) : null;
-  const savingsAccount = liveData.accounts.find((account) => ["savings", "investment"].includes(account.account_type));
+  const savingsAccounts = liveData.accounts.filter((account) => ["savings", "investment"].includes(account.account_type));
+  const savingsAccount = savingsAccounts.find((account) => account.id === selectedSavingsId) || savingsAccounts[0];
   const dailyAccounts = liveData.accounts.filter((account) => !["savings", "investment"].includes(account.account_type));
   const savingsSummary = liveData.savingsContributions.find((item) => item.account_id === savingsAccount?.id);
   const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
   const recentSavingsTransactions = savingsTransactions.slice(0, 12);
+  const selectedSavingsBalance = savingsAccount ? calculatedAccountBalance(savingsAccount) : 0;
   const secondarySections = ["Contas", "Orçamento", "Relatórios", "Renda", "Configurações"];
   const openTransactionWorkspace = (tool, direction) => {
     if (direction) setManualEntry((entry) => ({ ...entry, direction }));
@@ -2309,17 +2340,7 @@ export default function Dashboard() {
         <div className="grid">
           <section className="panel chart-panel">
             <div className="panel-head"><div><h3>Fluxo financeiro</h3><p>{period === "Este mês" ? "Resultado líquido por semana neste mês" : "Receitas menos despesas nos últimos 6 meses"}</p></div></div>
-            <div className="chart-wrap">
-              <ResponsiveContainer width="100%" height="100%">
-                <AreaChart data={chartData} margin={{ top: 15, right: 5, bottom: 0, left: 5 }}>
-                  <defs><linearGradient id="fill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#1ca06e" stopOpacity={0.25}/><stop offset="100%" stopColor="#1ca06e" stopOpacity={0}/></linearGradient></defs>
-                  <CartesianGrid vertical={false} stroke="#edf0ed"/>
-                  <XAxis dataKey="name" axisLine={false} tickLine={false} tick={{fill:"#88918b", fontSize:12}}/>
-                  <Tooltip formatter={(v) => money(v)} contentStyle={{borderRadius:12,border:"1px solid #e6ebe7"}}/>
-                  <Area type="monotone" dataKey="value" stroke="#159568" strokeWidth={3} fill="url(#fill)" dot={false}/>
-                </AreaChart>
-              </ResponsiveContainer>
-            </div>
+            <div className="chart-wrap"><Suspense fallback={<div className="chart-loading">Carregando gráfico…</div>}><FinancialCharts kind="cashflow" data={chartData}/></Suspense></div>
           </section>
 
           <section className="panel month-panel">
@@ -2394,16 +2415,21 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Caixinha" && <div className="savings-page">
-            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Controle separadamente a reserva que você registrou. A Konta não guarda nem movimenta esse dinheiro.</p></div><span className="result-count">{savingsTransactions.length} movimentações recentes</span></div>
+            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Controle separadamente a reserva que você registrou. A Konta não guarda nem movimenta esse dinheiro.</p></div><div className="toolbar-actions"><span className="result-count">{savingsTransactions.length} movimentações</span>{savingsAccounts.length > 1 && <select className="savings-selector" value={savingsAccount?.id || ""} onChange={(event)=>setSelectedSavingsId(event.target.value)}>{savingsAccounts.map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select>}</div></div>
             {!savingsAccount ? <div className="empty-feature"><PiggyBank size={38}/><h2>Crie sua Caixinha</h2><p>Cadastre uma conta do tipo Poupança ou Investimento para acompanhar o dinheiro guardado neste menu.</p><button className="section-action" onClick={()=>setActive("Contas")}><Plus size={16}/>Adicionar em Contas</button></div> : <>
               <div className="savings-hero">
-                <div><span><PiggyBank size={25}/></span><small>RESERVA REGISTRADA</small><strong>{displayMoney(reservedBalance)}</strong><p>Fora do saldo disponível · valor informado para controle</p></div>
+                <div><span><PiggyBank size={25}/></span><small>{savingsAccount.account_label.toUpperCase()}</small><strong>{displayMoney(selectedSavingsBalance)}</strong><p>Fora do saldo disponível · {savingsAccount.institution_name}</p></div>
                 <div className="savings-metrics">
                   <article><small>Total colocado</small><b>{displayMoney(Number(savingsSummary?.total_contributed || 0))}</b><span>Sem contar juros e rendimentos</span></article>
                   <article><small>Aportes identificados</small><b>{Number(savingsSummary?.contribution_count || 0)}</b><span>Entradas destinadas à reserva</span></article>
                   <article><small>Último aporte</small><b>{savingsSummary?.last_contribution_at ? new Date(savingsSummary.last_contribution_at).toLocaleDateString("pt-BR") : "—"}</b><span>Data mais recente identificada</span></article>
                 </div>
               </div>
+              <form className="panel savings-action-panel" onSubmit={createSavingsTransfer}>
+                <div className="panel-head"><div><h3>Movimentar no controle</h3><p>Transferência interna: não conta como receita nem despesa.</p></div><PiggyBank size={20}/></div>
+                <div className="savings-action-tabs"><button type="button" className={savingsAction === "contribution" ? "active" : ""} onClick={()=>setSavingsAction("contribution")}><ArrowDownLeft size={16}/>Fazer aporte</button><button type="button" className={savingsAction === "withdrawal" ? "active" : ""} onClick={()=>setSavingsAction("withdrawal")}><ArrowUpRight size={16}/>Registrar retirada</button></div>
+                <div className="savings-action-fields"><label>{savingsAction === "contribution" ? "Sai da conta" : "Entra na conta"}<select value={savingsTransfer.accountId} onChange={(event)=>setSavingsTransfer({...savingsTransfer,accountId:event.target.value})}><option value="">Selecione</option>{dailyAccounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label><label>Valor<input inputMode="decimal" value={savingsTransfer.amount} onChange={(event)=>setSavingsTransfer({...savingsTransfer,amount:event.target.value})} placeholder="0,00"/></label><label>Data<input type="date" value={savingsTransfer.date} onChange={(event)=>setSavingsTransfer({...savingsTransfer,date:event.target.value})}/></label><button className="auth-submit" disabled={savingsTransferSaving || !dailyAccounts.some((account)=>account.account_type !== "credit")}>{savingsTransferSaving ? "Salvando…" : savingsAction === "contribution" ? "Confirmar aporte" : "Confirmar retirada"}</button></div>
+              </form>
               <section className="panel savings-history">
                 <div className="panel-head"><div><h3>Histórico da Caixinha</h3><p>Entradas e retiradas recentes desta reserva.</p></div><History size={20}/></div>
                 <div>{recentSavingsTransactions.map((entry)=><article key={entry.id}><span className={entry.direction}><ArrowDownLeft size={16}/></span><div><b>{entry.description}</b><small>{entry.category || "Sem categoria"} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div><strong className={entry.direction === "income" ? "positive" : "negative"}>{entry.direction === "income" ? "+" : "−"}{displayMoney(Number(entry.amount))}</strong></article>)}</div>
@@ -2527,7 +2553,7 @@ export default function Dashboard() {
               </section>
               <section className="panel forecast-panel">
                 <div className="panel-head"><div><h3>Previsão dos próximos 6 meses</h3><p>Renda, média variável, assinaturas e parcelas já conhecidas.</p></div><TrendingUp size={20}/></div>
-                <div className="forecast-chart"><ResponsiveContainer width="100%" height="100%"><AreaChart data={financialForecast.rows} margin={{top:10,right:8,left:-18,bottom:0}}><defs><linearGradient id="forecastFill" x1="0" y1="0" x2="0" y2="1"><stop offset="0%" stopColor="#168b61" stopOpacity={0.32}/><stop offset="100%" stopColor="#168b61" stopOpacity={0.02}/></linearGradient></defs><CartesianGrid vertical={false} stroke="#edf0ed"/><XAxis dataKey="label" axisLine={false} tickLine={false}/><YAxis axisLine={false} tickLine={false} tick={{fontSize:9}}/><Tooltip formatter={(value)=>money(value)}/><Area type="monotone" dataKey="balance" name="Saldo projetado" stroke="#168b61" strokeWidth={2.5} fill="url(#forecastFill)"/></AreaChart></ResponsiveContainer></div>
+                <div className="forecast-chart"><Suspense fallback={<div className="chart-loading">Carregando previsão…</div>}><FinancialCharts kind="forecast" data={financialForecast.rows}/></Suspense></div>
                 <div className="forecast-caption"><span>Média variável <b>{displayMoney(financialForecast.averageVariableExpense)}</b></span><span>Saldo em 6 meses <b className={financialForecast.endingBalance < 0 ? "negative" : "positive"}>{displayMoney(financialForecast.endingBalance)}</b></span></div>
               </section>
             </div>
@@ -2535,13 +2561,13 @@ export default function Dashboard() {
               <section className="panel category-chart-panel">
                 <div className="panel-head"><div><h3>Gastos por categoria</h3><p>Comida, eletrônicos, boletos e outras categorias</p></div><LayoutGrid size={20}/></div>
                 {categoryReportData.length ? <div className="category-report-content">
-                  <div className="pie-wrap"><ResponsiveContainer width="100%" height="100%"><PieChart><Pie data={categoryReportData} dataKey="value" nameKey="name" innerRadius={55} outerRadius={88} paddingAngle={3}>{categoryReportData.map((item)=><Cell key={item.name} fill={item.color}/>)}</Pie><Tooltip formatter={(value)=>money(value)}/></PieChart></ResponsiveContainer><div><b>{categoryReportData.length}</b><small>categorias</small></div></div>
+                  <div className="pie-wrap"><Suspense fallback={<div className="chart-loading">Carregando categorias…</div>}><FinancialCharts kind="categories" data={categoryReportData}/></Suspense><div><b>{categoryReportData.length}</b><small>categorias</small></div></div>
                   <div className="category-legend">{categoryReportData.map((item)=><div key={item.name}><i style={{background:item.color}}/><span>{item.name}<small>{item.percentage}% do total</small></span><b>{displayMoney(item.value)}</b></div>)}</div>
                 </div> : <div className="empty-state">Registre gastos com categorias para gerar este gráfico.</div>}
               </section>
               <section className="panel evolution-chart-panel">
                 <div className="panel-head"><div><h3>Receitas x despesas</h3><p>Evolução dos últimos seis meses</p></div></div>
-                <div className="report-bar-chart"><ResponsiveContainer width="100%" height="100%"><BarChart data={monthlyReportData} margin={{top:15,right:5,left:-20,bottom:0}}><CartesianGrid vertical={false} stroke="#edf0ed"/><XAxis dataKey="name" axisLine={false} tickLine={false}/><YAxis axisLine={false} tickLine={false} tick={{fontSize:10}}/><Tooltip formatter={(value)=>money(value)}/><Bar dataKey="receitas" name="Receitas" fill="#168b61" radius={[5,5,0,0]}/><Bar dataKey="despesas" name="Despesas" fill="#df6e5b" radius={[5,5,0,0]}/></BarChart></ResponsiveContainer></div>
+                <div className="report-bar-chart"><Suspense fallback={<div className="chart-loading">Carregando evolução…</div>}><FinancialCharts kind="monthly" data={monthlyReportData}/></Suspense></div>
                 <div className="chart-key"><span><i className="income-key"/>Receitas</span><span><i className="expense-key"/>Despesas</span></div>
               </section>
             </div>
@@ -2679,7 +2705,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.11</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.12</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>

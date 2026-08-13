@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.11",
-  "versionCode": 11,
+  "versionName": "1.0.0-beta.12",
+  "versionCode": 12,
   "minimumVersionCode": 10,
   "mandatory": false,
-  "title": "Correção urgente Beta 11",
-  "message": "Instale por cima da Beta 10, sem desinstalar. Esta versão corrige a tela branca após o login e preserva seus dados.",
+  "title": "Caixinha mais completa na Beta 12",
+  "message": "A Caixinha agora permite aportes e retiradas sem misturar esse dinheiro ao saldo disponível ou duplicar receitas e despesas.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "37c430e29309fa70a60f564e5eeef513b928fcfe74464269840e711cb981d54b",
-  "publishedAt": "2026-08-10T17:30:00-03:00",
+  "sha256": "419a123fd14011b757e8646d83d6522ec344d2f5b1edcd0ee64911e3210028fd",
+  "publishedAt": "2026-08-13T12:00:00-03:00",
   "releaseNotes": [
-    "Corrigida a variável ausente que deixava a tela branca após o login.",
-    "A separação da Caixinha continua ativa e fora do saldo disponível.",
-    "Nova tela de recuperação evita falhas silenciosas totalmente brancas.",
-    "Nova análise automática detecta variáveis indefinidas antes da entrega.",
-    "Nenhum dado financeiro é removido durante a atualização."
+    "Aportes e retiradas podem ser feitos diretamente no menu Caixinha.",
+    "A Caixinha permanece fora do saldo disponível e aparece separadamente.",
+    "Transferências internas não inflam receitas, despesas nem patrimônio.",
+    "Suporte a mais de uma conta de reserva, com seletor próprio.",
+    "Gráficos carregam somente quando necessários para abrir o app mais rápido."
   ]
 }
