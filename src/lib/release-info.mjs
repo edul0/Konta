@@ -1,12 +1,12 @@
 export const CURRENT_RELEASE = {
-  versionName: "1.0.0-beta.12",
-  versionCode: 12,
-  title: "Caixinha mais completa e app mais rápido",
+  versionName: "1.0.0-beta.13",
+  versionCode: 13,
+  title: "Importação inteligente e saldos mais claros",
   releaseNotes: [
-    "Faça aportes e retiradas diretamente no menu Caixinha.",
-    "O dinheiro guardado continua fora do saldo disponível.",
-    "Transferências internas não duplicam receitas, despesas ou patrimônio.",
-    "Escolha entre várias contas de reserva em um seletor próprio.",
-    "Os gráficos agora carregam sob demanda para acelerar a abertura."
+    "A prévia informa quantos lançamentos são novos ou já estavam registrados.",
+    "Arquivos parcialmente sobrepostos agora têm proteção reforçada contra duplicação.",
+    "Possíveis transferências entre suas contas são indicadas antes da importação.",
+    "A conferência de saldo mostra o histórico recente e explica as diferenças.",
+    "A conciliação não cria lançamentos artificiais no seu extrato."
   ]
 };

@@ -8,6 +8,7 @@ import { categoryForDescription } from "../src/lib/category-rules.mjs";
 import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
+import { analyzeBankImport } from "../src/lib/bank-dedup.mjs";
 import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant, suggestMonthlyBudgets } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -1662,7 +1663,12 @@ export default function Dashboard() {
       const rows = parseBankFile(text, extension, importForm.institution);
       if (!rows.length) throw new Error("Não encontrei data, descrição e valor válidos no arquivo.");
       if (!importPreview) {
-        setImportPreview({ rows, fingerprint, extension, summary: summarizeBankImport(rows), inspection: inspectBankFile(text, extension, importForm.institution, rows) });
+        const matchedAccount = liveData.accounts.find((item) =>
+          item.institution_name.toLowerCase() === importForm.institution.trim().toLowerCase()
+          && item.account_label.toLowerCase() === importForm.account.trim().toLowerCase()
+        );
+        const previewPayload = prepareImportedTransactions(rows, matchedAccount?.id || "preview", extension, importForm.institution.trim(), importForm.account.trim(), liveData.rules);
+        setImportPreview({ rows, fingerprint, extension, summary: summarizeBankImport(rows), inspection: inspectBankFile(text, extension, importForm.institution, rows), dedup: analyzeBankImport(previewPayload, liveData.transactions, matchedAccount?.id || null) });
         setNotice("Prévia pronta. Confira entradas, saídas e datas antes de confirmar.");
         return;
       }
@@ -2464,6 +2470,7 @@ export default function Dashboard() {
                 <div className="import-preview-head"><div><b>Nada foi salvo ainda</b><small>{importPreview.summary.total} movimentações · {new Date(importPreview.summary.firstDate).toLocaleDateString("pt-BR")} a {new Date(importPreview.summary.lastDate).toLocaleDateString("pt-BR")}</small></div><button type="button" onClick={()=>setImportPreview(null)}>Cancelar prévia</button></div>
                 <div className="import-inspection"><span><ShieldCheck size={14}/>{importPreview.inspection.profile} · confiança {importPreview.inspection.confidence}</span>{importPreview.inspection.warnings.map((warning)=><p key={warning}>{warning}</p>)}</div>
                 <div className="import-preview-summary"><span className="income"><small>Entradas ({importPreview.summary.incomingCount})</small><strong>{money(importPreview.summary.incomingTotal)}</strong></span><span className="expense"><small>Saídas ({importPreview.summary.outgoingCount})</small><strong>{money(importPreview.summary.outgoingTotal)}</strong></span></div>
+                <div className="import-dedup-summary"><span><small>Novos</small><b>{importPreview.dedup?.newRows ?? importPreview.rows.length}</b></span><span><small>Já registrados</small><b>{importPreview.dedup?.duplicateRows || 0}</b></span><span><small>Possíveis transferências</small><b>{importPreview.dedup?.possibleTransferRows || 0}</b></span></div>
                 <div className="import-preview-list">{importPreview.rows.slice(0, 8).map((row, index)=><div key={`${row.ref}-${index}`}><span><b>{row.description}</b><small>{new Date(row.date).toLocaleDateString("pt-BR")}</small></span><strong className={row.signed > 0 ? "positive" : "negative"}>{row.signed > 0 ? "+" : "−"}{money(Math.abs(row.signed))}</strong></div>)}</div>
                 {importPreview.rows.length > 8 && <small className="privacy-line">Mais {importPreview.rows.length - 8} movimentações serão importadas após a confirmação.</small>}
               </section>}
@@ -2705,7 +2712,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.12</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.13</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>
@@ -2750,10 +2757,12 @@ export default function Dashboard() {
           <p className="eyebrow">CONFERÊNCIA DE SALDO</p>
           <h2>{reconcilingAccount.account_label}</h2>
           <p className="modal-copy">Compare o valor calculado pela Konta com o saldo que aparece no banco. A diferença ficará registrada; nenhum lançamento artificial será criado.</p>
-          <div className="reconciliation-current"><span><small>Saldo calculado</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
+          <div className="reconciliation-current"><span><small>Saldo calculado pela Konta</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença encontrada</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
           <label>Saldo exibido no banco<input inputMode="decimal" value={reconcileBalance} onChange={(event)=>setReconcileBalance(event.target.value)} placeholder="0,00"/></label>
           <label>Observação opcional<input value={reconcileNote} maxLength="240" onChange={(event)=>setReconcileNote(event.target.value)} placeholder="Ex.: conferido pelo aplicativo do banco"/></label>
           {reconciliationInsight && <div className="reconciliation-explanation"><b>Por que pode existir essa diferença?</b>{reconciliationInsight.causes.map((cause)=><p key={cause}>{cause}</p>)}</div>}
+          <div className="reconciliation-safety"><ShieldCheck size={16}/><span><b>Sem lançamento artificial</b><small>A confirmação apenas estabelece este saldo como novo ponto de partida e guarda a diferença no histórico de conferências.</small></span></div>
+          {liveData.reconciliations.some((item)=>item.account_id === reconcilingAccount.id) && <div className="reconciliation-history"><b>Últimas conferências</b>{liveData.reconciliations.filter((item)=>item.account_id === reconcilingAccount.id).slice(0,3).map((item)=><span key={item.id}><small>{new Date(item.reconciled_at).toLocaleDateString("pt-BR")}</small><strong>{displayMoney(Number(item.informed_balance))}</strong><em className={Math.abs(Number(item.difference)) < 0.01 ? "positive" : "negative"}>{Number(item.difference) > 0 ? "+" : ""}{displayMoney(Number(item.difference))}</em></span>)}</div>}
           <button className="auth-submit" disabled={reconcileSaving}>{reconcileSaving ? "Conferindo…" : "Confirmar saldo e registrar diferença"}</button>
           <small className="secure-caption"><ShieldCheck size={12}/> Saldo e histórico são gravados juntos ou a operação é cancelada.</small>
         </form>
