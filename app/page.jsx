@@ -9,6 +9,7 @@ import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/finan
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
 import { analyzeBankImport } from "../src/lib/bank-dedup.mjs";
+import { buildActionCenter, summarizeActionCenter } from "../src/lib/action-center.mjs";
 import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant, suggestMonthlyBudgets } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -2092,7 +2093,7 @@ export default function Dashboard() {
   const savingsTransactions = effectiveTransactions.filter((entry) => entry.account_id === savingsAccount?.id);
   const recentSavingsTransactions = savingsTransactions.slice(0, 12);
   const selectedSavingsBalance = savingsAccount ? calculatedAccountBalance(savingsAccount) : 0;
-  const secondarySections = ["Contas", "Orçamento", "Relatórios", "Renda", "Configurações"];
+  const secondarySections = ["Pendências", "Contas", "Orçamento", "Relatórios", "Renda", "Configurações"];
   const openTransactionWorkspace = (tool, direction) => {
     if (direction) setManualEntry((entry) => ({ ...entry, direction }));
     setTransactionTool(tool);
@@ -2250,6 +2251,14 @@ export default function Dashboard() {
     return visible;
   }, []);
   const financialAlerts = buildFinancialAlerts(liveData);
+  const actionCenterItems = buildActionCenter(liveData, now);
+  const actionCenterSummary = summarizeActionCenter(actionCenterItems);
+  const openActionCenterItem = (item) => {
+    if (item.kind === "account") { openReconciliation(item.source); return; }
+    if (item.kind === "transaction") { openEntryEditor(item.source); return; }
+    if (item.kind === "import") { setTransactionTool("import"); setActive("Transações"); return; }
+    setActive(item.target);
+  };
   const displayName = profile?.display_name || "Usuário";
   const initials = displayName.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   const manualEntryPanel = (
@@ -2697,6 +2706,7 @@ export default function Dashboard() {
             <div className="section-toolbar"><div><h2>Ferramentas</h2><p>Contas, orçamento, planejamento e ajustes reunidos em um só lugar.</p></div></div>
             <div className="more-grid">
               {[
+                ["Pendências", CheckCircle2, "Central de pendências", "Atrasos, confirmações e revisões em uma fila."],
                 ["Contas", Wallet, "Contas e cartões", "Saldos, bancos, cartões e conferência."],
                 ["Orçamento", PiggyBank, "Orçamento", "Limites mensais por categoria."],
                 ["Relatórios", LayoutGrid, "Relatórios", "Gráficos e análise dos seus gastos."],
@@ -2705,6 +2715,11 @@ export default function Dashboard() {
               ].map(([target,Icon,title,description])=><button key={target} onClick={()=>setActive(target)}><span><Icon size={22}/></span><div><b>{title}</b><small>{description}</small></div><ChevronRight size={18}/></button>)}
             </div>
           </div>}
+          {active === "Pendências" && <div className="action-center-page">
+            <div className="section-toolbar"><div><h2>O que precisa da sua atenção</h2><p>Somente pendências encontradas nos seus dados. A Konta não cria cobranças nem movimentações.</p></div><span className="result-count">{actionCenterItems.length} itens</span></div>
+            <div className="action-summary-grid"><article className="danger"><small>Em atraso</small><strong>{actionCenterSummary.overdue}</strong><span>Prioridade máxima</span></article><article className="warning"><small>Urgentes</small><strong>{actionCenterSummary.urgent}</strong><span>Vencem logo ou aguardam confirmação</span></article><article><small>Para revisar</small><strong>{actionCenterSummary.review}</strong><span>Saldos e importações</span></article><article className="primary"><small>Compromissos listados</small><strong>{displayMoney(actionCenterSummary.totalAmount)}</strong><span>Parcelas e cobranças desta fila</span></article></div>
+            {actionCenterItems.length ? <section className="panel action-center-list">{actionCenterItems.map((item)=><button key={item.id} className={`priority-${item.priority}`} onClick={()=>openActionCenterItem(item)}><span className="action-priority"/><div><b>{item.title}</b><small>{item.description}</small></div>{item.amount !== null && <strong>{displayMoney(item.amount)}</strong>}<em>{item.kind === "account" ? "Conferir" : item.kind === "transaction" ? "Revisar" : "Abrir"}<ChevronRight size={15}/></em></button>)}</section> : <div className="empty-feature"><CheckCircle2 size={38}/><h2>Tudo em ordem</h2><p>Não encontramos vencimentos próximos, atrasos ou dados aguardando revisão.</p></div>}
+          </div>}
           {active === "Configurações" && <div className="settings-grid">
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária. HTTPS/TLS protege o tráfego; não oferecemos criptografia ponta a ponta nem criptografia individual de cada campo financeiro neste momento.</p><b>Proteção por usuário ativa</b></div></article>
@@ -2712,7 +2727,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.13</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.14</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>

@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.13",
-  "versionCode": 13,
+  "versionName": "1.0.0-beta.14",
+  "versionCode": 14,
   "minimumVersionCode": 10,
   "mandatory": false,
-  "title": "Importação inteligente na Beta 13",
-  "message": "Extratos parcialmente repetidos agora são reconhecidos melhor, e a conferência de saldo ficou mais transparente.",
+  "title": "Central de Pendências na Beta 14",
+  "message": "Atrasos, vencimentos, lançamentos pendentes e saldos para conferir agora ficam organizados em uma fila simples.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "85d819559c9aa99ff1a7d0a656fae0cbb41df18ff8ec2252e191097f0a974bae",
-  "publishedAt": "2026-08-13T13:30:00-03:00",
+  "sha256": "1de8370aaa644e17c720513bf2cad94d2192fd5979575bec1b3c7cdc86d4627d",
+  "publishedAt": "2026-08-14T12:00:00-03:00",
   "releaseNotes": [
-    "Prévia mostra lançamentos novos, duplicados e possíveis transferências.",
-    "Proteção reforçada contra duplicação em arquivos parcialmente sobrepostos.",
-    "Transferências entre bancos continuam preservadas e são organizadas em pares.",
-    "Conciliação mostra histórico das últimas conferências.",
-    "Conferir o saldo não cria lançamentos artificiais."
+    "Nova Central de Pendências acessível pelo menu Mais.",
+    "Atrasos e urgências aparecem primeiro.",
+    "Lançamentos pendentes abrem diretamente para revisão.",
+    "Contas sem conferência recente são lembradas sem alterar o saldo.",
+    "Estado Tudo em ordem quando nenhuma ação real é necessária."
   ]
 }

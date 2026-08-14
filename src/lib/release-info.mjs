@@ -1,12 +1,12 @@
 export const CURRENT_RELEASE = {
-  versionName: "1.0.0-beta.13",
-  versionCode: 13,
-  title: "Importação inteligente e saldos mais claros",
+  versionName: "1.0.0-beta.14",
+  versionCode: 14,
+  title: "Central de Pendências",
   releaseNotes: [
-    "A prévia informa quantos lançamentos são novos ou já estavam registrados.",
-    "Arquivos parcialmente sobrepostos agora têm proteção reforçada contra duplicação.",
-    "Possíveis transferências entre suas contas são indicadas antes da importação.",
-    "A conferência de saldo mostra o histórico recente e explica as diferenças.",
-    "A conciliação não cria lançamentos artificiais no seu extrato."
+    "Atrasos, vencimentos e revisões aparecem em uma fila única.",
+    "Itens são ordenados por urgência para mostrar primeiro o que importa.",
+    "Lançamentos pendentes abrem diretamente para edição ou confirmação.",
+    "Contas sem conferência recente aparecem como lembrete de revisão.",
+    "A Central usa somente dados reais cadastrados na sua conta."
   ]
 };
