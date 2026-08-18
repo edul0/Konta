@@ -1,3 +1,20 @@
+# Konta 1.0.0 Beta 15
+
+## Novidades
+
+- Lembretes de parcelas e cobranças com 7, 3 e 1 dia de antecedência e no próprio vencimento.
+- Avisos imediatos não são repetidos várias vezes no mesmo dia.
+- Central de Avisos ordenada corretamente por urgência.
+- Limite seguro de notificações programadas para respeitar o aparelho.
+- Capacitor Android e iOS atualizado para 8.5 e notificações locais para 8.3.
+- Nova lógica de notificações coberta por testes automatizados.
+
+## Atualização
+
+A Beta 15 usa a mesma assinatura definitiva das versões anteriores e pode ser instalada por cima da Beta 14. Nenhum dado financeiro é removido.
+
+---
+
 # Konta 1.0.0 Beta 11
 
 ## Correção urgente

@@ -10,6 +10,7 @@ import { calculateBalances, simulatePurchase } from "../src/lib/financial-simula
 import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
 import { analyzeBankImport } from "../src/lib/bank-dedup.mjs";
 import { buildActionCenter, summarizeActionCenter } from "../src/lib/action-center.mjs";
+import { planFinancialNotifications } from "../src/lib/notification-planner.mjs";
 import { buildFinancialForecast, calculateFinancialHealth, detectRecurringCandidates, explainReconciliation, normalizedMerchant, suggestMonthlyBudgets } from "../src/lib/financial-intelligence.mjs";
 import {
   ArrowDownLeft, ArrowUpRight, Bell, Bot, CalendarRange, ChevronDown, ChevronRight,
@@ -96,12 +97,6 @@ function monthlyDate(firstDate, offset) {
   return new Date(year, month - 1 + offset, Math.min(day, lastDay)).toISOString().slice(0, 10);
 }
 
-function notificationId(value) {
-  let hash = 0;
-  for (const char of value) hash = ((hash << 5) - hash + char.charCodeAt(0)) | 0;
-  return 100000 + Math.abs(hash % 1900000000);
-}
-
 function buildFinancialAlerts(data) {
   const now = new Date();
   const today = new Date(now.getFullYear(), now.getMonth(), now.getDate());
@@ -109,13 +104,14 @@ function buildFinancialAlerts(data) {
   const addDueAlert = (kind, item, dueValue, title) => {
     const due = new Date(`${dueValue}T00:00:00`);
     const days = Math.ceil((due - today) / 86400000);
-    if (days > 3) return;
+    if (!dueValue || Number.isNaN(due.getTime()) || days > 7) return;
     const overdue = days < 0;
     alerts.push({
       key: `${kind}:${item.id}:${dueValue}`,
       type: overdue ? "danger" : days === 0 ? "warning" : "info",
       title: overdue ? `${title} em atraso` : days === 0 ? `${title} vence hoje` : `${title} vence em ${days} dias`,
       body: `${item.title || "Compromisso"} · ${money(Number(item.amount || 0))}`,
+      reminderTitle: `${title}: ${item.title || "Compromisso"}`,
       date: dueValue,
       target: "Planejamento"
     });
@@ -175,7 +171,8 @@ function buildFinancialAlerts(data) {
     }
     seenTransactions.set(key, entry);
   }
-  return alerts.sort((a, b) => (a.type === "danger" ? -1 : 1) - (b.type === "danger" ? -1 : 1)).slice(0, 30);
+  const priority = { danger: 0, warning: 1, info: 2 };
+  return alerts.sort((a, b) => priority[a.type] - priority[b.type] || String(a.date || "").localeCompare(String(b.date || ""))).slice(0, 30);
 }
 
 export default function Dashboard() {
@@ -434,33 +431,23 @@ export default function Dashboard() {
       vibration: true
     });
     const pending = await LocalNotifications.getPending();
-    const owned = pending.notifications.filter((item) => item.extra?.source === "nexo");
+    const owned = pending.notifications.filter((item) => ["nexo", "konta"].includes(item.extra?.source));
     if (owned.length) await LocalNotifications.cancel({ notifications: owned.map(({ id }) => ({ id })) });
-    const now = new Date();
-    const scheduled = [];
-    for (const alert of buildFinancialAlerts(data)) {
-      let at;
-      if (alert.date) {
-        at = new Date(`${alert.date}T09:00:00`);
-        at.setDate(at.getDate() - 1);
-      }
-      const immediate = !at || at <= now;
-      const dailyKey = `nexo-notified:${alert.key}:${now.toISOString().slice(0, 10)}`;
-      if (immediate && localStorage.getItem(dailyKey)) continue;
-      if (immediate) {
-        at = new Date(Date.now() + 4000 + scheduled.length * 1000);
-        localStorage.setItem(dailyKey, "1");
-      }
-      scheduled.push({
-        id: notificationId(alert.key),
-        title: alert.title,
-        body: alert.body,
+    const plan = planFinancialNotifications(buildFinancialAlerts(data), new Date(), {
+      alreadyNotified: (key) => Boolean(localStorage.getItem(key))
+    });
+    const scheduled = plan.notifications.map((notification) => ({
+        id: notification.id,
+        title: notification.title,
+        body: notification.body,
         channelId: "financial-alerts",
-        schedule: { at, allowWhileIdle: true },
-        extra: { source: "nexo", target: alert.target }
-      });
+        schedule: { at: notification.at, allowWhileIdle: true },
+        extra: { source: "konta", target: notification.target }
+      }));
+    if (scheduled.length) {
+      await LocalNotifications.schedule({ notifications: scheduled });
+      plan.immediateKeys.forEach((key) => localStorage.setItem(key, "1"));
     }
-    if (scheduled.length) await LocalNotifications.schedule({ notifications: scheduled });
     return true;
   }
 
@@ -1576,7 +1563,7 @@ export default function Dashboard() {
       if (error || !data?.deleted) throw new Error("DELETE_FAILED");
       if (Capacitor.isNativePlatform()) {
         const pending = await LocalNotifications.getPending().catch(() => ({ notifications: [] }));
-        const owned = pending.notifications.filter((item) => item.extra?.source === "nexo");
+        const owned = pending.notifications.filter((item) => ["nexo", "konta"].includes(item.extra?.source));
         if (owned.length) await LocalNotifications.cancel({ notifications: owned.map(({ id }) => ({ id })) }).catch(() => {});
       }
       await supabase.auth.signOut({ scope: "local" }).catch(() => {});
@@ -2727,7 +2714,7 @@ export default function Dashboard() {
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.14</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.15</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
             <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>

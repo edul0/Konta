@@ -1,18 +1,18 @@
 {
-  "versionName": "1.0.0-beta.14",
-  "versionCode": 14,
+  "versionName": "1.0.0-beta.15",
+  "versionCode": 15,
   "minimumVersionCode": 10,
   "mandatory": false,
-  "title": "Central de Pendências na Beta 14",
-  "message": "Atrasos, vencimentos, lançamentos pendentes e saldos para conferir agora ficam organizados em uma fila simples.",
+  "title": "Lembretes mais inteligentes na Beta 15",
+  "message": "A Konta agora prepara avisos antecipados para parcelas e cobranças, sem repetir alertas imediatos no mesmo dia.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
-  "sha256": "1de8370aaa644e17c720513bf2cad94d2192fd5979575bec1b3c7cdc86d4627d",
-  "publishedAt": "2026-08-14T12:00:00-03:00",
+  "sha256": "61a4bb399562d92b6ce05491e9eacceca4876991a62b3d9978911f62a0b6049f",
+  "publishedAt": "2026-08-18T12:00:00-03:00",
   "releaseNotes": [
-    "Nova Central de Pendências acessível pelo menu Mais.",
-    "Atrasos e urgências aparecem primeiro.",
-    "Lançamentos pendentes abrem diretamente para revisão.",
-    "Contas sem conferência recente são lembradas sem alterar o saldo.",
-    "Estado Tudo em ordem quando nenhuma ação real é necessária."
+    "Lembretes de vencimento com 7, 3 e 1 dia de antecedência e no próprio dia.",
+    "Avisos imediatos não se repetem várias vezes no mesmo dia.",
+    "Ordem de urgência corrigida na Central de Avisos.",
+    "Capacitor Android e iOS atualizados para 8.5.",
+    "Notificações locais atualizadas para 8.3."
   ]
 }
