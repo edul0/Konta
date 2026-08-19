@@ -1,5 +1,6 @@
 import "jsr:@supabase/functions-js/edge-runtime.d.ts";
 import { createClient } from "https://esm.sh/@supabase/supabase-js@2.57.4";
+import { answerDeterministic, buildMonthlySummary, isSettledConsumption, roundMoney } from "./financial-engine.mjs";
 
 const MODEL = "gemini-3.5-flash";
 const AI_POLICY_VERSION = "2026-08-03-v2";
@@ -31,9 +32,6 @@ Deno.serve(async (request: Request) => {
   if (request.method !== "POST") return json({ error: "Método não permitido" }, 405);
   const authHeader = request.headers.get("Authorization");
   if (!authHeader) return json({ error: "Não autorizado" }, 401);
-  const apiKey = Deno.env.get("GEMINI_API_KEY");
-  if (!apiKey) return json({ error: "IA ainda não configurada", code: "AI_NOT_CONFIGURED" }, 503);
-
   const supabase = createClient(
     Deno.env.get("SUPABASE_URL")!,
     Deno.env.get("SUPABASE_ANON_KEY")!,
@@ -95,7 +93,7 @@ Deno.serve(async (request: Request) => {
 
   const [transactionResult, incomeResult, installmentResult, obligationResult, goalResult, budgetResult, accountResult] = await Promise.all([
     supabase.from("transactions")
-      .select("direction,amount,description,category,occurred_at,pending")
+      .select("id,direction,amount,description,category,occurred_at,pending,status,movement_type,account_id,metadata")
       .gte("occurred_at", since.toISOString())
       .order("occurred_at", { ascending: false })
       .limit(2000),
@@ -131,35 +129,16 @@ Deno.serve(async (request: Request) => {
     return json({ error: "Não foi possível consultar seus dados agora" }, 500);
   }
 
-  const monthly: Record<string, { income: number; expense: number; pendingExpense: number; balance: number; categories: Record<string, number> }> = {};
-  for (const entry of transactionResult.data || []) {
-    const month = monthKey(entry.occurred_at);
-    monthly[month] ||= { income: 0, expense: 0, pendingExpense: 0, balance: 0, categories: {} };
-    const amount = number(entry.amount);
-    if (entry.direction === "income") monthly[month].income += amount;
-    else {
-      monthly[month].expense += amount;
-      if (entry.pending) monthly[month].pendingExpense += amount;
-      const category = String(entry.category || "Outros").slice(0, 60);
-      monthly[month].categories[category] = (monthly[month].categories[category] || 0) + amount;
-    }
-  }
-  for (const value of Object.values(monthly)) {
-    value.income = round(value.income);
-    value.expense = round(value.expense);
-    value.pendingExpense = round(value.pendingExpense);
-    value.balance = round(value.income - value.expense);
-    for (const category of Object.keys(value.categories)) value.categories[category] = round(value.categories[category]);
-  }
+  const monthly = buildMonthlySummary(transactionResult.data || []);
 
   const needsTransactionDetails = /(?:onde|qual|quais|compra|comprei|gastei|gasto|transa[cç][aã]o|lanche|delivery|mercado|loja|estabelecimento|descri[cç][aã]o)/i.test(question);
-  const recentTransactions = (transactionResult.data || []).slice(0, needsTransactionDetails ? 20 : 10).map((entry) => ({
+  const recentTransactions = (transactionResult.data || []).filter(isSettledConsumption).slice(0, needsTransactionDetails ? 20 : 10).map((entry) => ({
     date: String(entry.occurred_at).slice(0, 10),
     direction: entry.direction,
     amount: number(entry.amount),
     category: entry.category || "Outros",
     ...(needsTransactionDetails ? { description: String(entry.description || "Sem descrição").slice(0, 80) } : {}),
-    pending: Boolean(entry.pending)
+    pending: false
   }));
   const installments = (installmentResult.data || []).map((item) => {
     const plan = Array.isArray(item.installment_plans) ? item.installment_plans[0] : item.installment_plans;
@@ -243,13 +222,26 @@ Deno.serve(async (request: Request) => {
     };
   }
 
-  const current = monthly[currentMonth] || { income: 0, expense: 0, pendingExpense: 0, balance: 0, categories: {} };
+  const current = monthly[currentMonth] || { income: 0, expense: 0, pendingIncome: 0, pendingExpense: 0, balance: 0, categories: {} };
   const netIncome = number(incomeAndBenefits?.netSalary);
+  const inThirtyDays = new Date(`${today}T12:00:00-03:00`);
+  inThirtyDays.setDate(inThirtyDays.getDate() + 30);
+  const isUpcoming = (value: string) => {
+    const date = new Date(`${String(value).slice(0, 10)}T12:00:00-03:00`);
+    return Number.isFinite(date.getTime()) && date >= new Date(`${today}T00:00:00-03:00`) && date <= inThirtyDays;
+  };
+  const upcomingInstallments = roundMoney(pendingInstallments.filter((item) => isUpcoming(item.dueDate)).reduce((sum, item) => sum + item.amount, 0));
+  const upcomingObligations = roundMoney(obligations.filter((item) => isUpcoming(item.nextDueDate)).reduce((sum, item) => sum + item.amount, 0));
+  const upcoming30Total = roundMoney(upcomingInstallments + upcomingObligations);
+  const previous = monthly[previousMonth] || null;
+  const spendingChangePercent = previous?.expense > 0 ? round((current.expense - previous.expense) / previous.expense * 100) : null;
+  const topCategories = Object.entries(current.categories).map(([category, amount]) => ({ category, amount }))
+    .sort((a, b) => b.amount - a.amount).slice(0, 5);
   const snapshot = {
     referenceDate: today,
     currentMonth,
     currentMonthSummary: current,
-    previousMonthSummary: monthly[previousMonth] || null,
+    previousMonthSummary: previous,
     last12Months: monthly,
     incomeAndBenefits,
     registeredAccounts: accountSummary,
@@ -260,11 +252,43 @@ Deno.serve(async (request: Request) => {
     recentTransactions,
     planning: {
       configuredNetIncome: netIncome,
+      upcoming30Days: { installments: upcomingInstallments, recurringObligations: upcomingObligations, total: upcoming30Total },
+      spendingChangeFromPreviousMonthPercent: spendingChangePercent,
+      topCurrentMonthCategories: topCategories,
       estimatedFreeAfterRecurringAndThisMonthInstallments: netIncome > 0
         ? round(netIncome - monthlyRecurring - installmentsDueThisMonth)
         : null
     }
   };
+
+  const exactAnswer = answerDeterministic(question, {
+    current, availableBalance, reservedBalance, upcoming30Total
+  });
+  const basis = [
+    `${transactionResult.data?.length || 0} lançamentos dos últimos 12 meses`,
+    `${accounts.length} contas cadastradas`,
+    `${pendingInstallments.length} parcelas pendentes`,
+    `${obligations.length} compromissos recorrentes`,
+    `${budgets.length} limites mensais`,
+    `${goals.length} metas`
+  ];
+  if (exactAnswer) {
+    const auditResult = await admin.from("audit_events").insert({
+      user_id: user.id,
+      actor_type: "system",
+      actor_id: "konta-financial-engine-v1",
+      action: "answer_deterministic_question",
+      resource_type: "financial_snapshot",
+      purpose: exactAnswer.intent,
+      fields_accessed: exactAnswer.basis,
+      metadata_redacted: { intent: exactAnswer.intent, provider_data_shared: false }
+    });
+    if (auditResult.error) console.error("financial-ai deterministic audit failed", auditResult.error.code);
+    return json({ answer: exactAnswer.answer, model: "konta-financial-engine-v1", analysisType: "exact_calculation", privacy: "processed_locally", referenceDate: today, basis });
+  }
+
+  const apiKey = Deno.env.get("GEMINI_API_KEY");
+  if (!apiKey) return json({ error: "IA ainda não configurada", code: "AI_NOT_CONFIGURED" }, 503);
 
   const system = `Você é Konta, uma assistente financeira pessoal brasileira inteligente, acolhedora e prática. Sua personalidade é clara, atenta e sem julgamentos. Você interpreta os dados reais do usuário e fala como uma parceira de confiança, sem infantilizar e sem parecer um robô.
 
@@ -298,7 +322,7 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
       body: JSON.stringify({
         systemInstruction: { parts: [{ text: system }] },
         contents,
-        generationConfig: { temperature: 0.15, maxOutputTokens: 700 }
+        generationConfig: { maxOutputTokens: 700, thinkingConfig: { thinkingLevel: "MEDIUM" } }
       })
     }
   );
@@ -331,13 +355,5 @@ REGRAS DE RACIOCÍNIO E RESPOSTA:
     }
   });
   if (auditResult.error) console.error("financial-ai audit failed", auditResult.error.code);
-  const basis = [
-    `${transactionResult.data?.length || 0} lançamentos dos últimos 12 meses`,
-    `${accounts.length} contas cadastradas`,
-    `${pendingInstallments.length} parcelas pendentes`,
-    `${obligations.length} compromissos recorrentes`,
-    `${budgets.length} limites mensais`,
-    `${goals.length} metas`
-  ];
-  return json({ answer, model: MODEL, privacy: "minimized_context", referenceDate: today, basis });
+  return json({ answer, model: MODEL, analysisType: "ai_analysis", privacy: "minimized_context", referenceDate: today, basis });
 });
