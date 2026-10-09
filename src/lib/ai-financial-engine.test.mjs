@@ -14,6 +14,12 @@ test("não responde sobre outro período usando totais deste mês", () => {
   }
 });
 
+test("não confunde toda alimentação com gastos em delivery ou mercado", () => {
+  const context = { current: { categories: { Alimentação: 900 } } };
+  assert.equal(answerDeterministic("Quanto gastei com delivery?", context), null);
+  assert.equal(answerDeterministic("Quanto gastei no mercado?", context), null);
+});
+
 test("totais da IA ignoram pendências, cancelamentos, transferências e pagamentos de cartão", () => {
   const monthly = buildMonthlySummary([
     { direction: "income", amount: 1000, occurred_at: "2026-08-01", status: "settled", movement_type: "regular" },

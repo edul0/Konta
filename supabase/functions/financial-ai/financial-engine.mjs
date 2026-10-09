@@ -82,6 +82,9 @@ export function answerDeterministic(question, context) {
   const category = categorySearch(question);
   if (/(?:quanto|o que).*(?:gastei|gasto)|gastei.*quanto/.test(text)) {
     if (category) {
+      // A category total cannot identify merchants (e.g. groceries vs delivery).
+      // Defer to contextual analysis rather than mislabel all food spending.
+      if (["delivery", "mercado", "assinatura", "eletronicos"].includes(category)) return null;
       const amount = Object.entries(current.categories || {}).reduce((sum, [name, value]) => {
         const normalized = normalizeText(name);
         return sum + (normalized.includes(category) || (category === "delivery" && /aliment|lanche|delivery|restaurante/.test(normalized)) ? Number(value) : 0);
