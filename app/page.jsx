@@ -1,4 +1,5 @@
 import { lazy, Suspense, useEffect, useState } from "react";
+import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -201,12 +202,24 @@ export default function Dashboard() {
   const [period, setPeriod] = useState("Este mês");
   const [active, setActive] = useState("Início");
   const [chat, setChat] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [input, setInput] = useState("");
   const [pendingEntry, setPendingEntry] = useState(null);
   const [messages, setMessages] = useState([
     { from: "ai", text: "Olá! Eu sou a Desaperta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
   ]);
   const [aiThinking, setAiThinking] = useState(false);
+  useEffect(() => {
+    const heading = document.querySelector(".content > header h1");
+    if (!heading) return;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.focus({ preventScroll: true });
+  }, [active]);
+  useEffect(() => {
+    if (!chat) return;
+    const conversation = document.querySelector(".chat-body");
+    if (conversation) conversation.scrollTop = conversation.scrollHeight;
+  }, [chat, messages, aiThinking, pendingEntry]);
   const [aiConsent, setAiConsent] = useState(false);
   const [aiConsentLoaded, setAiConsentLoaded] = useState(false);
   const [aiConsentSaving, setAiConsentSaving] = useState(false);
@@ -1982,11 +1995,11 @@ export default function Dashboard() {
             <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : authMode === "recovery" ? "RECUPERE SEU ACESSO" : "COMECE AGORA"}</p>
             <h2>{authMode === "login" ? "Entre na sua conta" : authMode === "recovery" ? "Esqueceu sua senha?" : "Crie sua conta"}</h2>
             <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : authMode === "recovery" ? "Enviaremos um link seguro para o seu e-mail." : "Leva menos de dois minutos."}</p>
-            <label>E-mail</label>
-            <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
+            <label htmlFor="auth-email">E-mail</label>
+            <div className="field"><Mail size={18}/><input id="auth-email" type="email" inputMode="email" autoCapitalize="none" spellCheck={false} required value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
             {authMode !== "recovery" && <>
-              <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
-              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+              <div className="password-row"><label htmlFor="auth-password">Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
+              <div className="field"><LockKeyhole size={18}/><input id="auth-password" type={passwordVisible ? "text" : "password"} required value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/><button className="password-visibility" type="button" aria-label={passwordVisible ? "Ocultar senha" : "Mostrar senha"} aria-pressed={passwordVisible} onClick={()=>setPasswordVisible(!passwordVisible)}>{passwordVisible ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div>
             </>}
             {authError && <div className="auth-error">{authError}</div>}
             {authMessage && <div className="auth-message">{authMessage}</div>}
@@ -2266,7 +2279,7 @@ export default function Dashboard() {
         <div className="brand"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div>
         <nav>
           {[
-            ["Início", "Início", Home], ["Transações", "Movimentações", CreditCard],
+            ["Início", "Início", Home], ["Transações", "Movimentos", CreditCard],
             ["Caixinha", "Caixinha", PiggyBank], ["Planejamento", "Planejar", Target]
           ].map(([target, label, Icon]) => (
             <button key={target} aria-current={active === target ? "page" : undefined} aria-label={label} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
@@ -2292,17 +2305,17 @@ export default function Dashboard() {
 
       <section className="content">
         <header>
-          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
+          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1 tabIndex={-1}>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
             <button className="icon-btn theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={19}/> : <Moon size={19}/>}</button>
             <button className="icon-btn mobile-settings" onClick={()=>setActive("Configurações")} aria-label="Abrir configurações"><Settings size={19}/></button>
             <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
             <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
-            <button className="connect" onClick={() => openTransactionWorkspace("entry", "expense")}><Plus size={18}/> Novo lançamento</button>
+            <button className="connect" aria-label="Registrar novo gasto" onClick={() => openTransactionWorkspace("entry", "expense")}><Plus size={18}/> Novo lançamento</button>
           </div>
         </header>
 
-        {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
+        {notice && <div className="app-notice" role="status"><CheckCircle2 size={17}/><span>{notice}</span><button aria-label="Fechar aviso" onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
         <div className="security-strip"><ShieldCheck size={15}/><span>Seu controle de gastos pessoal</span><b>Sem movimentação bancária</b></div>
         <section className="home-quick-actions" aria-label="Ações rápidas">
@@ -2475,9 +2488,9 @@ export default function Dashboard() {
               {liveData.rules.length > 0 && <button type="button" className="organize-imports" disabled={applyingCategoryRules} onClick={applyCategoryRulesToHistory}>{applyingCategoryRules ? "Reorganizando..." : "Reaplicar regras aos lançamentos antigos"}</button>}
             </section>}
             <div className="transaction-filters panel">
-              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
+              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} aria-label="Buscar movimentações por descrição ou categoria" placeholder="Buscar por descrição ou categoria"/>{transactionSearch && <button className="search-clear" aria-label="Limpar busca" onClick={()=>setTransactionSearch("")}><X size={16}/></button>}</label>
               <div role="group" aria-label="Filtrar transações">
-                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
+                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} aria-pressed={transactionDirection === value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
               </div>
               <span>{filteredTransactions.length} encontrados</span>
             </div>
@@ -2492,7 +2505,7 @@ export default function Dashboard() {
                   : account ? `${account.institution_name} / ${account.account_label}` : "Sem conta";
                 return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.movement_type === "transfer" ? "Transferência entre suas contas" : entry.description}</b><small>{entry.category || "Outros"} · {accountDescription} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={entry.movement_type !== "transfer" && value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
-              {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
+              {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state"><b>{transactionSearch || transactionDirection !== "all" ? "Nenhum registro corresponde aos filtros." : "Seu controle começa com o primeiro registro."}</b><p>{transactionSearch || transactionDirection !== "all" ? "Tente outra descrição ou volte a mostrar todas as movimentações." : "Registre uma entrada ou gasto para acompanhar seu mês."}</p>{transactionSearch || transactionDirection !== "all" ? <button className="section-action secondary" onClick={()=>{setTransactionSearch("");setTransactionDirection("all");}}>Limpar filtros</button> : <button className="section-action" onClick={()=>openTransactionWorkspace("entry","expense")}>Registrar meu primeiro gasto</button>}</div>}
             </div>
           </>}
           {active === "Orçamento" && <div className="budget-page">
@@ -2856,7 +2869,7 @@ export default function Dashboard() {
         </form>
       </div>}
 
-      {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
+      {chat && <AccessibleDialog className="chat-overlay" label="Assistente de controle de gastos" onClose={() => setChat(false)}>
         <div className="chat" onClick={(e) => e.stopPropagation()}>
           <div className="chat-header">
             <div className="bot-avatar"><img src="/desaperta-mark.svg" alt="Desaperta"/></div>
@@ -2877,9 +2890,9 @@ export default function Dashboard() {
               {["Registrar lanche de R$ 25", "Quanto gastei este mês?", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
-          <div className="chat-input"><input value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
+          <div className="chat-input"><input aria-label="Mensagem para a assistente" enterKeyHint="send" autoComplete="off" value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();send();}}} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
         </div>
-      </div>}
+      </AccessibleDialog>}
     </main>
   );
 }
