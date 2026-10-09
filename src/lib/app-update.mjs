@@ -18,7 +18,7 @@ export function validateReleaseManifest(value) {
   const downloadUrl = new URL(String(value.downloadUrl || ""));
   if (!versionCode || !versionName) throw new Error("Versão da atualização inválida.");
   if (downloadUrl.origin !== OFFICIAL_APP_ORIGIN || downloadUrl.protocol !== "https:") {
-    throw new Error("A atualização não está no domínio oficial da Konta.");
+    throw new Error("A atualização não está no domínio oficial da Desaperta.");
   }
   if (!/^\/downloads\/[a-z0-9._-]+\.apk$/i.test(downloadUrl.pathname)) {
     throw new Error("Arquivo de atualização inválido.");
@@ -28,8 +28,8 @@ export function validateReleaseManifest(value) {
     versionName,
     minimumVersionCode: normalizeBuild(value.minimumVersionCode),
     mandatory: Boolean(value.mandatory),
-    title: String(value.title || `Konta ${versionName} disponível`).slice(0, 100),
-    message: String(value.message || "Uma nova versão da Konta está pronta.").slice(0, 500),
+    title: String(value.title || `Desaperta ${versionName} disponível`).slice(0, 100),
+    message: String(value.message || "Uma nova versão da Desaperta está pronta.").slice(0, 500),
     downloadUrl: downloadUrl.toString(),
     sha256: /^[a-f0-9]{64}$/i.test(String(value.sha256 || "")) ? String(value.sha256).toLowerCase() : "",
     releaseNotes: Array.isArray(value.releaseNotes)

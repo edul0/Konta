@@ -32,7 +32,7 @@ export default function NativeUpdateManager() {
       const snoozedUntil = Number(localStorage.getItem(`konta-update-snoozed:${release.versionCode}`) || 0);
       setAvailable(isUpdateAvailable(info, release) && (release.mandatory || snoozedUntil < Date.now()) ? release : null);
     } catch (error) {
-      console.warn("Konta update check failed", error);
+      console.warn("Desaperta update check failed", error);
     }
   }, []);
 
@@ -99,9 +99,9 @@ export default function NativeUpdateManager() {
       <div className="modal-icon"><Sparkles size={23}/></div>
       <p className="eyebrow">O QUE HÁ DE NOVO</p>
       <h2 id="whats-new-title">{CURRENT_RELEASE.title}</h2>
-      <span className="release-version">Konta {installed?.version || CURRENT_RELEASE.versionName}</span>
+      <span className="release-version">Desaperta {installed?.version || CURRENT_RELEASE.versionName}</span>
       <ul className="update-notes">{CURRENT_RELEASE.releaseNotes.map((note)=><li key={note}><CheckCircle2 size={16}/><span>{note}</span></li>)}</ul>
-      <button className="auth-submit" type="button" onClick={dismissWhatsNew}>Continuar para a Konta</button>
+      <button className="auth-submit" type="button" onClick={dismissWhatsNew}>Continuar para a Desaperta</button>
     </section>
   </div>;
 

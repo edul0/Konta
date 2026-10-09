@@ -17,11 +17,11 @@ export default class AppErrorBoundary extends React.Component {
   render() {
     if (!this.state.failed) return this.props.children;
     return <main className="app-error-fallback" role="alert">
-      <img src="/konta-mark.png" alt="Konta"/>
+      <img src="/desaperta-mark.svg" alt="Desaperta"/>
       <p className="eyebrow">RECUPERAÇÃO SEGURA</p>
-      <h1>A Konta não conseguiu abrir esta tela.</h1>
+      <h1>A Desaperta não conseguiu abrir esta tela.</h1>
       <p>Seus dados não foram apagados. Toque abaixo para reiniciar o aplicativo.</p>
-      <button type="button" onClick={() => window.location.reload()}>Reabrir a Konta</button>
+      <button type="button" onClick={() => window.location.reload()}>Reabrir a Desaperta</button>
     </main>;
   }
 }

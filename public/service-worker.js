@@ -1,5 +1,5 @@
-const CACHE = "konta-shell-v1";
-const SHELL = ["/", "/manifest.webmanifest", "/konta-icon.png", "/konta-mark.png"];
+const CACHE = "desaperta-shell-v2";
+const SHELL = ["/", "/manifest.webmanifest", "/desaperta-icon.png", "/desaperta-mark.svg"];
 
 self.addEventListener("install", (event) => {
   event.waitUntil(caches.open(CACHE).then((cache) => cache.addAll(SHELL)));

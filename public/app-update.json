@@ -4,7 +4,7 @@
   "minimumVersionCode": 10,
   "mandatory": false,
   "title": "Lembretes mais inteligentes na Beta 15",
-  "message": "A Konta agora prepara avisos antecipados para parcelas e cobranças, sem repetir alertas imediatos no mesmo dia.",
+  "message": "A Desaperta agora prepara avisos antecipados para parcelas e cobranças, sem repetir alertas imediatos no mesmo dia.",
   "downloadUrl": "https://konta-sable.vercel.app/downloads/Konta-latest.apk",
   "sha256": "61a4bb399562d92b6ce05491e9eacceca4876991a62b3d9978911f62a0b6049f",
   "publishedAt": "2026-08-18T12:00:00-03:00",
