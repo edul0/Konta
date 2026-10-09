@@ -41,8 +41,10 @@ export function buildMonthlySummary(transactions = []) {
 }
 
 function mentionedAmount(question) {
-  const match = normalizeText(question).match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})*(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
-  return match ? Number(match[1].replace(/\./g, "").replace(",", ".")) : null;
+  const match = normalizeText(question).match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  if (!match) return null;
+  const value = match[1];
+  return Number(value.includes(",") || /^\d{1,3}(?:\.\d{3})+$/.test(value) ? value.replace(/\./g, "").replace(",", ".") : value);
 }
 
 function categorySearch(question) {
@@ -59,6 +61,8 @@ function categorySearch(question) {
 
 export function answerDeterministic(question, context) {
   const text = normalizeText(question);
+  // This engine only has the current month; defer other periods and installments.
+  if (/\b(ontem|anteontem|semana|passad[oa]|anterior|ano|janeiro|fevereiro|marco|abril|maio|junho|julho|agosto|setembro|outubro|novembro|dezembro)\b|\d{4}-\d{2}|\d+\s*(?:x|vezes|parcelas)\b/.test(text)) return null;
   const current = context.current || { income: 0, expense: 0, pendingExpense: 0, categories: {} };
   const basis = ["lançamentos liquidados", "saldos cadastrados", "compromissos dos próximos 30 dias"];
 

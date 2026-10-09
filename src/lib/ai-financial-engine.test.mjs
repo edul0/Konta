@@ -2,6 +2,18 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { answerDeterministic, buildMonthlySummary } from "../../supabase/functions/financial-ai/financial-engine.mjs";
 
+test("simulação preserva centavos e valores de quatro dígitos", () => {
+  const context = { current: {}, availableBalance: 2000, reservedBalance: 0, upcoming30Total: 0 };
+  assert.match(answerDeterministic("E se eu gastar R$ 1200?", context).answer, /800,00/);
+  assert.match(answerDeterministic("E se eu gastar R$ 25.90?", context).answer, /1.974,10/);
+});
+
+test("não responde sobre outro período usando totais deste mês", () => {
+  for (const question of ["Quanto gastei mês passado?", "Quanto gastei ontem?", "Quanto gastei em agosto?", "E se eu comprar R$ 1200 em 6 vezes?"]) {
+    assert.equal(answerDeterministic(question, {}), null);
+  }
+});
+
 test("totais da IA ignoram pendências, cancelamentos, transferências e pagamentos de cartão", () => {
   const monthly = buildMonthlySummary([
     { direction: "income", amount: 1000, occurred_at: "2026-08-01", status: "settled", movement_type: "regular" },

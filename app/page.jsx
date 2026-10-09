@@ -1,5 +1,6 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
+import { readAiFailure } from "../src/lib/ai-response.mjs";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -616,12 +617,12 @@ export default function Dashboard() {
       const { data, error } = await supabase.functions.invoke("financial-ai", {
         body: { question: text, history }
       });
-      const reply = error
-        ? "Não consegui analisar seus dados agora. Tente novamente em alguns instantes."
-        : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
+      const failure = error || data?.error ? await readAiFailure(error, data) : null;
+      if (failure?.code === "AI_CONSENT_REQUIRED") setAiConsent(false);
+      const reply = failure?.text || data?.answer || "Não encontrei dados suficientes para responder com segurança.";
       setMessages((m) => [...m, {
         from: "ai", text: reply,
-        basis: !error && Array.isArray(data?.basis) ? `Base consultada em ${new Date(`${data.referenceDate}T12:00:00`).toLocaleDateString("pt-BR")}: ${data.basis.join(" · ")}` : ""
+        basis: !failure && Array.isArray(data?.basis) ? `${data.analysisType === "exact_calculation" ? "Cálculo pelos registros, sem envio ao Gemini. " : "Análise do Gemini. "}Base consultada em ${new Date(`${data.referenceDate}T12:00:00`).toLocaleDateString("pt-BR")}: ${data.basis.join(" · ")}` : ""
       }]);
     } catch {
       setMessages((m) => [...m, { from: "ai", text: "Perdi a conexão durante a análise. Confira sua internet e tente de novo." }]);

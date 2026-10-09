@@ -31,6 +31,8 @@ export function cleanFinancialDescription(message) {
 
 export function understandFinancialEntry(message, referenceDate = new Date()) {
   const normalized = normalizeText(message);
+  // Questions and hypothetical purchases must never become record proposals.
+  if (/\?|\b(quanto|qual|quais|como|e se|se eu|posso|sera|simular|simula)\b/.test(normalized)) return null;
   const hasIncomeWord = /\b(recebi|ganhei|caiu|depositaram|salario|renda|receita|recebimento|entrada)\b/.test(normalized);
   const hasExpenseWord = /\b(comprei|gastei|paguei|custou|despesa|gasto|lanche|delivery)\b/.test(normalized);
   const wantsRecord = /\b(registre|registrar|registra|anote|anotar|adicione|adicionar|lance|lancar)\b/.test(normalized);

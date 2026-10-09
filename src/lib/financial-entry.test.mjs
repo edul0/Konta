@@ -23,3 +23,9 @@ test("não interpreta uma pergunta como ordem de lançamento", () => {
 test("remove o verbo de comando da descrição", () => {
   assert.equal(cleanFinancialDescription("registrar lanche de R$ 25"), "Lanche");
 });
+
+test("não propõe registro ao analisar valores ou compras hipotéticas", () => {
+  for (const question of ["Quanto gastei dos R$ 500?", "Recebi R$ 3000, como organizar?", "E se eu comprar um lanche de R$ 25?", "Posso gastar R$ 200?"]) {
+    assert.equal(understandFinancialEntry(question), null);
+  }
+});
