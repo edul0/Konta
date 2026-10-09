@@ -6,6 +6,7 @@ import PrivateErrorMonitor from "./components/PrivateErrorMonitor.jsx";
 import AppErrorBoundary from "./components/AppErrorBoundary.jsx";
 import "../app/globals.css";
 import "../app/editorial.css";
+import "../app/desaperta-system.css";
 
 ReactDOM.createRoot(document.getElementById("root")).render(
   <React.StrictMode>

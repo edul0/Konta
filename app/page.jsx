@@ -549,6 +549,8 @@ export default function Dashboard() {
     }
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
+        setAiThinking(true);
+        try {
         const { data: userData } = await supabase.auth.getUser();
         const resolvedPendingEntry = {
           ...pendingEntry,
@@ -563,8 +565,14 @@ export default function Dashboard() {
         } else {
           setMessages((m) => [...m, { from: "ai", text: `Pronto! ${pendingEntry.direction === "income" ? "Receita" : "Despesa"} de ${money(pendingEntry.amount)} registrada em ${resolvedPendingEntry.category}.` }]);
           setDataVersion((version) => version + 1);
+          setPendingEntry(null);
         }
-        setPendingEntry(null);
+        } catch {
+          setMessages((m) => [...m, { from: "ai", text: "Não recebi a confirmação do registro. Confira suas movimentações antes de tentar novamente." }]);
+          setPendingEntry(null);
+        } finally {
+          setAiThinking(false);
+        }
         return;
       }
       if (/^(nao|n|cancelar|cancela)$/.test(answer)) {
@@ -1986,7 +1994,7 @@ export default function Dashboard() {
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
             <div className="auth-divider"><span>ou</span></div>
             <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
-            <small className="privacy-note"><ShieldCheck size={13}/> O acesso só é liberado após uma sessão válida do Supabase Auth.</small>
+            <small className="privacy-note"><ShieldCheck size={13}/> Entre para acessar seus registros pessoais.</small>
           </form>
         </section>
       </main>
@@ -2261,7 +2269,7 @@ export default function Dashboard() {
             ["Início", "Início", Home], ["Transações", "Movimentações", CreditCard],
             ["Caixinha", "Caixinha", PiggyBank], ["Planejamento", "Planejar", Target]
           ].map(([target, label, Icon]) => (
-            <button key={target} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
+            <button key={target} aria-current={active === target ? "page" : undefined} aria-label={label} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
               <Icon size={19}/><span>{label}</span>
             </button>
           ))}
@@ -2272,7 +2280,7 @@ export default function Dashboard() {
         <div className="ai-card">
           <div className="ai-icon"><Sparkles size={18}/></div>
           <b>Desaperta</b>
-          <p>Sua parceira financeira: clara, atenta e sem julgamentos.</p>
+          <p>Ajuda para registrar gastos e entender seu mês, sem julgamentos.</p>
           <button onClick={() => setChat(true)}>Conversar agora <ChevronRight size={15}/></button>
         </div>
         <div className="profile">
@@ -2296,7 +2304,7 @@ export default function Dashboard() {
 
         {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
-        <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · acesso individual</span><b>Seus dados sob controle</b></div>
+        <div className="security-strip"><ShieldCheck size={15}/><span>Seu controle de gastos pessoal</span><b>Sem movimentação bancária</b></div>
         <section className="home-quick-actions" aria-label="Ações rápidas">
           <button onClick={()=>openTransactionWorkspace("entry","expense")}><span className="expense"><ArrowUpRight size={19}/></span><b>Registrar gasto</b><small>Dinheiro que saiu</small></button>
           <button onClick={()=>openTransactionWorkspace("entry","income")}><span className="income"><ArrowDownLeft size={19}/></span><b>Registrar entrada</b><small>Dinheiro que entrou</small></button>
@@ -2407,8 +2415,8 @@ export default function Dashboard() {
               </div>
               <form className="panel savings-action-panel" onSubmit={createSavingsTransfer}>
                 <div className="panel-head"><div><h3>Movimentar no controle</h3><p>Transferência interna: não conta como receita nem despesa.</p></div><PiggyBank size={20}/></div>
-                <div className="savings-action-tabs"><button type="button" className={savingsAction === "contribution" ? "active" : ""} onClick={()=>setSavingsAction("contribution")}><ArrowDownLeft size={16}/>Fazer aporte</button><button type="button" className={savingsAction === "withdrawal" ? "active" : ""} onClick={()=>setSavingsAction("withdrawal")}><ArrowUpRight size={16}/>Registrar retirada</button></div>
-                <div className="savings-action-fields"><label>{savingsAction === "contribution" ? "Sai da conta" : "Entra na conta"}<select value={savingsTransfer.accountId} onChange={(event)=>setSavingsTransfer({...savingsTransfer,accountId:event.target.value})}><option value="">Selecione</option>{dailyAccounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label><label>Valor<input inputMode="decimal" value={savingsTransfer.amount} onChange={(event)=>setSavingsTransfer({...savingsTransfer,amount:event.target.value})} placeholder="0,00"/></label><label>Data<input type="date" value={savingsTransfer.date} onChange={(event)=>setSavingsTransfer({...savingsTransfer,date:event.target.value})}/></label><button className="auth-submit" disabled={savingsTransferSaving || !dailyAccounts.some((account)=>account.account_type !== "credit")}>{savingsTransferSaving ? "Salvando…" : savingsAction === "contribution" ? "Confirmar aporte" : "Confirmar retirada"}</button></div>
+                <div className="savings-action-tabs"><button type="button" className={savingsAction === "contribution" ? "active" : ""} onClick={()=>setSavingsAction("contribution")}><ArrowDownLeft size={16}/>Registrar aporte</button><button type="button" className={savingsAction === "withdrawal" ? "active" : ""} onClick={()=>setSavingsAction("withdrawal")}><ArrowUpRight size={16}/>Registrar retirada</button></div>
+                <div className="savings-action-fields"><label>{savingsAction === "contribution" ? "Sai da conta" : "Entra na conta"}<select value={savingsTransfer.accountId} onChange={(event)=>setSavingsTransfer({...savingsTransfer,accountId:event.target.value})}><option value="">Selecione</option>{dailyAccounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label><label>Valor<input inputMode="decimal" value={savingsTransfer.amount} onChange={(event)=>setSavingsTransfer({...savingsTransfer,amount:event.target.value})} placeholder="0,00"/></label><label>Data<input type="date" value={savingsTransfer.date} onChange={(event)=>setSavingsTransfer({...savingsTransfer,date:event.target.value})}/></label><button className="auth-submit" disabled={savingsTransferSaving || !dailyAccounts.some((account)=>account.account_type !== "credit")}>{savingsTransferSaving ? "Salvando…" : savingsAction === "contribution" ? "Registrar aporte no controle" : "Registrar retirada no controle"}</button></div>
               </form>
               <section className="panel savings-history">
                 <div className="panel-head"><div><h3>Histórico da Caixinha</h3><p>Entradas e retiradas recentes desta reserva.</p></div><History size={20}/></div>
@@ -2853,7 +2861,7 @@ export default function Dashboard() {
           <div className="chat-header">
             <div className="bot-avatar"><img src="/desaperta-mark.svg" alt="Desaperta"/></div>
             <div><b>Desaperta</b><small><i/> sua assistente de controle de gastos</small></div>
-            <button onClick={() => setChat(false)}><X size={20}/></button>
+            <button aria-label="Fechar assistente" onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">
             <div className="whatsapp-note">Ajuda para organizar seus registros. Sem acesso ou movimentação bancária.</div>
@@ -2864,9 +2872,9 @@ export default function Dashboard() {
               <small>Registrar gastos e fazer simulações simples continuam locais e não precisam dessa autorização.</small>
             </div>}
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}{m.basis && <em className="ai-basis"><ShieldCheck size={12}/>{m.basis}</em>}<small>Agora</small></div>)}
-            {aiThinking && <div className="bubble ai typing-bubble">Analisando seus dados com segurança…<small>Agora</small></div>}
+            {pendingEntry && <section className="chat-entry-review" aria-label="Revisar movimentação antes de registrar"><span>REVISÃO DO REGISTRO</span><strong>{money(pendingEntry.amount)}</strong><p>{pendingEntry.description} · {pendingEntry.category}</p><span>Este registro atualiza seu controle. Nenhum dinheiro será movimentado.</span><div><button disabled={aiThinking} onClick={()=>send("sim")}>Confirmar registro</button><button disabled={aiThinking} onClick={()=>send("não")}>Cancelar</button></div></section>}{aiThinking && <div className="bubble ai typing-bubble">{pendingEntry ? "Salvando seu registro…" : "Analisando seus registros…"}<small>Agora</small></div>}
             <div className="quick-replies">
-              {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} disabled={aiThinking} onClick={() => send(q)}>{q}</button>)}
+              {["Registrar lanche de R$ 25", "Quanto gastei este mês?", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
           <div className="chat-input"><input value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
