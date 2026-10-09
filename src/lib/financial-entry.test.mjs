@@ -24,6 +24,13 @@ test("remove o verbo de comando da descrição", () => {
   assert.equal(cleanFinancialDescription("registrar lanche de R$ 25"), "Lanche");
 });
 
+test("prioriza valor monetário quando a descrição contém números", () => {
+  const entry = understandFinancialEntry("Registrar corrida 99 de R$ 25,90");
+  assert.equal(entry.amount, 25.9);
+  assert.match(entry.description, /99/);
+  assert.doesNotMatch(entry.description, /25/);
+});
+
 test("não propõe registro ao analisar valores ou compras hipotéticas", () => {
   for (const question of ["Quanto gastei dos R$ 500?", "Recebi R$ 3000, como organizar?", "E se eu comprar um lanche de R$ 25?", "Posso gastar R$ 200?"]) {
     assert.equal(understandFinancialEntry(question), null);

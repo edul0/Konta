@@ -1,6 +1,8 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
 import { readAiFailure } from "../src/lib/ai-response.mjs";
+import { answerLocalQuestion } from "../src/lib/local-assistant.mjs";
+import ChatEntryReview from "../src/components/ChatEntryReview.jsx";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
@@ -528,6 +530,10 @@ export default function Dashboard() {
 
   const send = async (text = input) => {
     if (!text.trim() || aiThinking) return;
+    if (dataLoading) {
+      setMessages((m) => [...m, { from: "ai", text: "Estou atualizando seus registros. Aguarde um instante antes de perguntar." }]);
+      return;
+    }
     setMessages((m) => [...m, { from: "user", text }]);
     setInput("");
     if (!supabase) {
@@ -535,32 +541,6 @@ export default function Dashboard() {
       return;
     }
     const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
-      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
-      const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
-      const total = parseBrazilianNumber(amountMatch?.[1]);
-      const count = Math.max(1, Number(installmentMatch?.[1] || 1));
-      const monthlyIncome = Number(incomeProfile?.net_salary || 0);
-      const today = new Date();
-      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
-      const recurringTotal = liveData.obligations.filter((item) =>
-        item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
-      ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const pendingInstallments = liveData.installments.filter((item) => {
-        const due = new Date(`${item.due_date}T12:00:00`);
-        return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
-      }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const currentBalance = calculateBalances(liveData).availableBalance;
-      if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
-      else {
-        const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
-        const installmentValue = scenario.installmentAmount;
-        const remaining = scenario.projectedBalance;
-        const monthlyCapacity = monthlyIncome > 0 ? monthlyIncome - recurringTotal - pendingInstallments - installmentValue : null;
-        setMessages((m) => [...m, { from: "ai", text: `Seu saldo atual cadastrado é ${money(currentBalance)}. ${count > 1 ? `Em ${count}x, cada parcela seria de ${money(installmentValue)}.` : `A compra sairia por ${money(total)}.`} Reservando também ${money(recurringTotal + pendingInstallments)} para compromissos pendentes deste mês, sobrariam aproximadamente ${money(remaining)}. ${monthlyCapacity === null ? "Cadastre sua renda líquida para eu comparar também com sua capacidade mensal." : `Pela sua renda mensal, a folga estimada seria ${money(monthlyCapacity)}.`} ${remaining < 0 ? "Esse cenário deixaria o saldo projetado negativo." : "Gastos variáveis futuros ainda não estão incluídos."}` }]);
-      }
-      return;
-    }
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
         setAiThinking(true);
@@ -568,8 +548,14 @@ export default function Dashboard() {
         const { data: userData } = await supabase.auth.getUser();
         const resolvedPendingEntry = {
           ...pendingEntry,
-          category: categoryForDescription(pendingEntry.description, pendingEntry.category, liveData.rules)
+          amount: Number(pendingEntry.amount),
+          description: pendingEntry.description.trim(),
+          category: pendingEntry.category.trim()
         };
+        if (!Number.isFinite(resolvedPendingEntry.amount) || !(resolvedPendingEntry.amount > 0) || !resolvedPendingEntry.description || !resolvedPendingEntry.category || !Number.isFinite(new Date(resolvedPendingEntry.occurred_at).getTime())) {
+          setMessages((m) => [...m, { from: "ai", text: "Confira descrição, valor, categoria e data antes de confirmar." }]);
+          return;
+        }
         const { error } = await supabase.from("transactions").insert({
           ...resolvedPendingEntry, user_id: userData.user?.id, source: "manual", pending: false,
           metadata: { registered_via: "app_chat" }
@@ -597,11 +583,43 @@ export default function Dashboard() {
       setMessages((m) => [...m, { from: "ai", text: "Responda “sim” para registrar ou “não” para cancelar." }]);
       return;
     }
+    if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
+      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
+      const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
+      const total = parseBrazilianNumber(amountMatch?.[1]);
+      const count = Math.max(1, Number(installmentMatch?.[1] || 1));
+      const monthlyIncome = Number(incomeProfile?.net_salary || 0);
+      const today = new Date();
+      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
+      const recurringTotal = liveData.obligations.filter((item) =>
+        item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
+      ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const pendingInstallments = liveData.installments.filter((item) => {
+        const due = new Date(`${item.due_date}T12:00:00`);
+        return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
+      }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
+      const currentBalance = calculateBalances(liveData).availableBalance;
+      if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
+      else {
+        const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
+        const installmentValue = scenario.installmentAmount;
+        const remaining = scenario.projectedBalance;
+        const monthlyCapacity = monthlyIncome > 0 ? monthlyIncome - recurringTotal - pendingInstallments - installmentValue : null;
+        setMessages((m) => [...m, { from: "ai", text: `Seu saldo atual cadastrado é ${money(currentBalance)}. ${count > 1 ? `Em ${count}x, cada parcela seria de ${money(installmentValue)}.` : `A compra sairia por ${money(total)}.`} Reservando também ${money(recurringTotal + pendingInstallments)} para compromissos pendentes deste mês, sobrariam aproximadamente ${money(remaining)}. ${monthlyCapacity === null ? "Cadastre sua renda líquida para eu comparar também com sua capacidade mensal." : `Pela sua renda mensal, a folga estimada seria ${money(monthlyCapacity)}.`} ${remaining < 0 ? "Esse cenário deixaria o saldo projetado negativo." : "Gastos variáveis futuros ainda não estão incluídos."}` }]);
+      }
+      return;
+    }
     const understoodEntry = understandFinancialEntry(text);
     if (understoodEntry) {
+      understoodEntry.category = categoryForDescription(understoodEntry.description, understoodEntry.category, liveData.rules);
       setPendingEntry(understoodEntry);
       const date = new Date(understoodEntry.occurred_at).toLocaleDateString("pt-BR");
       setMessages((m) => [...m, { from: "ai", text: `Entendi: ${understoodEntry.direction === "income" ? "receita" : "despesa"} de ${money(understoodEntry.amount)}, categoria ${understoodEntry.category}, em ${date}. Posso registrar? Responda “sim” ou “não”.` }]);
+      return;
+    }
+    const localReply = answerLocalQuestion(text, liveData);
+    if (localReply) {
+      setMessages((m) => [...m, { from: "ai", text: localReply.answer, basis: localReply.basis }]);
       return;
     }
     const history = messages.slice(-10).map((message) => ({
@@ -2883,12 +2901,12 @@ export default function Dashboard() {
               <b>A IA externa está bloqueada</b>
               <p>{AI_CONSENT_NOTICE}</p>
               <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA gratuita" : "Verificando…"}</button>
-              <small>Registrar gastos e fazer simulações simples continuam locais e não precisam dessa autorização.</small>
+              <small>Registros, consultas de gastos por período e simulações simples funcionam sem enviar dados ao Gemini.</small>
             </div>}
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}{m.basis && <em className="ai-basis"><ShieldCheck size={12}/>{m.basis}</em>}<small>Agora</small></div>)}
-            {pendingEntry && <section className="chat-entry-review" aria-label="Revisar movimentação antes de registrar"><span>REVISÃO DO REGISTRO</span><strong>{money(pendingEntry.amount)}</strong><p>{pendingEntry.description} · {pendingEntry.category}</p><span>Este registro atualiza seu controle. Nenhum dinheiro será movimentado.</span><div><button disabled={aiThinking} onClick={()=>send("sim")}>Confirmar registro</button><button disabled={aiThinking} onClick={()=>send("não")}>Cancelar</button></div></section>}{aiThinking && <div className="bubble ai typing-bubble">{pendingEntry ? "Salvando seu registro…" : "Analisando seus registros…"}<small>Agora</small></div>}
+            {pendingEntry && <ChatEntryReview entry={pendingEntry} onChange={setPendingEntry} busy={aiThinking} onConfirm={()=>send("sim")} onCancel={()=>send("não")} possibleDuplicate={liveData.transactions.some((entry)=>entry.status !== "cancelled" && entry.direction === pendingEntry.direction && Number(entry.amount) === Number(pendingEntry.amount) && entry.description?.trim().toLocaleLowerCase("pt-BR") === pendingEntry.description.trim().toLocaleLowerCase("pt-BR") && String(entry.occurred_at).slice(0,10) === pendingEntry.occurred_at.slice(0,10))}/>}{aiThinking && <div className="bubble ai typing-bubble">{pendingEntry ? "Salvando seu registro…" : "Analisando seus registros…"}<small>Agora</small></div>}
             <div className="quick-replies">
-              {["Registrar lanche de R$ 25", "Quanto gastei este mês?", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
+              {["Resumo do meu mês", "Quanto gastei ontem?", "Quanto gastei mês passado?", "Registrar lanche de R$ 25", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || dataLoading || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
           <div className="chat-input"><input aria-label="Mensagem para a assistente" enterKeyHint="send" autoComplete="off" value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();send();}}} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
