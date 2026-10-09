@@ -1,0 +1,97 @@
+@import url('https://fonts.googleapis.com/css2?family=Playfair+Display:ital,wght@1,400;1,500&display=swap');
+
+/* Editorial direction inspired by Vistall, with Konta's financial identity. */
+:root {
+  --bg: #f4f3ee;
+  --ink: #202d26;
+  --muted: #667269;
+  --line: #dedfd6;
+  --green: #236b50;
+  --green-dark: #174b39;
+}
+
+.landing-premium { background: var(--bg); }
+.landing-premium .lp-nav { background: var(--bg); border-bottom: 1px solid var(--line); }
+.landing-premium .lp-hero { padding-top: 88px; padding-bottom: 88px; }
+.landing-premium .lp-hero h1 { font-size: clamp(42px, 5.1vw, 76px); line-height: 1.06; letter-spacing: -.055em; }
+.landing-premium .lp-hero h1 em,
+.landing-premium .lp-section-head h2 em { font-family: 'Playfair Display', Georgia, serif; font-weight: 400; letter-spacing: -.04em; }
+.landing-premium .lp-hero-copy > p { max-width: 470px; font-size: 16px; line-height: 1.8; }
+.landing-premium .lp-kicker { letter-spacing: .13em; font-size: 10px; }
+.landing-premium .lp-demo { transform: none; box-shadow: 0 26px 65px #263b2814; border: 1px solid var(--line); }
+.landing-premium .lp-bento > article { box-shadow: none; border-color: var(--line); border-radius: 16px; }
+.landing-premium .lp-section-head h2 { letter-spacing: -.045em; }
+.landing-premium .lp-primary { background: var(--green-dark); box-shadow: none; }
+.landing-premium .lp-primary:hover { background: var(--green); }
+.landing-premium .lp-footer { border-top: 1px solid var(--line); }
+.ecosystem-bar { max-width: 1240px; margin: 0 auto; padding: 22px 32px 0; display: flex; justify-content: space-between; gap: 16px; color: var(--muted); font-size: 10px; letter-spacing: .12em; }
+.ecosystem-bar a, .vistall-sidebar-link, .vistall-settings-link { display: inline-flex; align-items: center; gap: 8px; text-decoration: none; color: var(--green-dark); font-weight: 600; }
+.ecosystem-bar a { letter-spacing: 0; font-size: 12px; }
+.vistall-sidebar-link { justify-content: space-between; padding: 14px 12px; border-top: 1px solid var(--line); font-size: 12px; }
+.vistall-settings-link { margin-top: 12px; font-size: 13px; }
+html[data-theme="dark"] .ecosystem-bar a,
+html[data-theme="dark"] .vistall-sidebar-link,
+html[data-theme="dark"] .vistall-settings-link { color: #a7e0bd; }
+
+.auth-brand { background: #183e30; }
+.auth-vistall { display: inline-flex; align-items: center; gap: 8px; color: #c4dfc9; font-size: 11px; text-decoration: none; margin: -36px 0 40px; }
+.auth-brand:before, .auth-brand:after { border-width: 1px; border-color: #ffffff20; width: 560px; height: 560px; }
+.auth-brand h1 { font-size: clamp(38px, 4.5vw, 64px); letter-spacing: -.05em; line-height: 1.08; }
+.auth-form-wrap { background: var(--bg); }
+.auth-form h2 { font-size: 32px; letter-spacing: -.04em; }
+.auth-form .field { background: var(--white); height: 52px; border-color: var(--line); }
+.auth-form .field input { background: transparent; }
+.auth-submit { background: var(--green-dark); }
+.auth-submit:hover:not(:disabled) { background: var(--green); }
+
+.sidebar { background: #fafaf6; border-color: var(--line); }
+.sidebar .brand { padding-bottom: 30px; }
+.nav-item { height: 48px; border-radius: 12px; }
+.nav-item.active { background: #e5eee4; color: var(--green-dark); box-shadow: inset 3px 0 var(--green); }
+.content > header { padding-bottom: 24px; border-bottom: 1px solid var(--line); }
+.content > header h1 { font-size: clamp(26px, 3vw, 36px); letter-spacing: -.045em; }
+.content > header .subtitle { line-height: 1.65; }
+.panel { border-color: var(--line); border-radius: 18px; box-shadow: 0 3px 15px #20302603; }
+.panel-head h3 { font-size: 16px; letter-spacing: -.025em; }
+.panel-head p { line-height: 1.6; }
+.balance-card { background: #183e30; border-radius: 22px; padding: 30px; box-shadow: none; }
+.balance-card:after { border-width: 1px; width: 420px; height: 420px; border-color: #ffffff20; right: -80px; top: -170px; }
+.balance-card h2 { font-size: clamp(30px, 3.4vw, 46px); font-weight: 600; letter-spacing: -.04em; font-variant-numeric: tabular-nums; }
+.ai-card { background: #eaf0e6; border-color: #d6e1d1; }
+button, a, input, select, textarea { -webkit-tap-highlight-color: transparent; }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline: 2px solid var(--green); outline-offset: 4px; }
+
+html[data-theme="dark"] { --bg: #101a15; --ink: #e7f0eb; --muted: #a8b9ae; --line: #304238; }
+html[data-theme="dark"] .landing-premium .lp-nav,
+html[data-theme="dark"] .auth-form-wrap { background: var(--bg); }
+html[data-theme="dark"] .sidebar { background: #15231d; }
+html[data-theme="dark"] .nav-item.active { background: #244333; color: #a7e0bd; box-shadow: inset 3px 0 #80c59b; }
+html[data-theme="dark"] .ai-card { background: #1d3025; border-color: var(--line); }
+html[data-theme="dark"] .auth-form .field { background: #15231d; }
+html[data-theme="dark"] .landing-premium .lp-primary { background: #a7e0bd; color: #173525; }
+html[data-theme="dark"] .landing-premium .lp-primary:hover { background: #c4ebd2; }
+html[data-theme="dark"] .landing-premium { --lp-green: #a7e0bd; }
+html[data-theme="dark"] .landing-premium .lp-hero h1 em { color: #a7e0bd; }
+html[data-theme="dark"] .landing-premium .lp-primary { background: #a7e0bd !important; color: #173525 !important; }
+html[data-theme="dark"] .landing-premium .lp-hero:before { background: #234a3426; filter: blur(40px); }
+html[data-theme="dark"] :is(button,a,input,select,textarea):focus-visible { outline-color: #a7e0bd; }
+
+@media (max-width: 900px) {
+  .landing-premium .lp-hero { padding-top: 48px; padding-bottom: 48px; }
+  .landing-premium .lp-hero h1 { font-size: clamp(40px, 7vw, 60px); }
+}
+@media (max-width: 680px) {
+  .ecosystem-bar { padding: 18px 20px 0; font-size: 8px; letter-spacing: .06em; }
+  .ecosystem-bar a { font-size: 10px; }
+  .landing-premium .lp-hero { padding-top: 36px; padding-bottom: 38px; }
+  .landing-premium .lp-hero h1 { font-size: clamp(36px, 9vw, 52px); }
+  .landing-premium .lp-hero-copy > p { font-size: 14px; line-height: 1.7; }
+  .content > header { padding-bottom: 18px; }
+  .balance-card { padding: 22px; border-radius: 18px; }
+  .balance-card h2 { font-size: 32px; }
+  .panel { border-radius: 14px; }
+  .auth-form-wrap { padding: 28px 22px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { scroll-behavior: auto !important; animation-duration: .01ms !important; animation-iteration-count: 1 !important; transition-duration: .01ms !important; }
+}
