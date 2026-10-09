@@ -25,6 +25,7 @@
 .kp-paused .kp-demo-content{animation:none;opacity:1;transform:none}.kp-hero h1>span{font-size:inherit;font-weight:inherit;line-height:inherit}.konta-presentation-loading{min-height:100vh;display:grid;place-items:center;background:#0c1021;color:#d4c5ff;font-family:'DM Sans',sans-serif;font-size:14px}
 @media(min-width:901px) and (max-width:1100px){.kp-hero h1{font-size:46px;letter-spacing:-.055em}}
 /* Let mobile grid items shrink and headings wrap instead of widening the hero. */
+.kp-hero-grid{grid-template-columns:minmax(0,1.13fr) minmax(0,1fr)}.kp-hero h1{white-space:normal;overflow-wrap:break-word}
 .kp-hero-grid>*,.kp-experiment>*,.kp-privacy-grid>*{min-width:0}
 @media(max-width:900px){.kp-hero-grid{grid-template-columns:minmax(0,1fr)}.kp-hero-copy{width:100%}.kp-hero h1{white-space:normal;overflow-wrap:break-word}.kp-stage{width:min(450px,100%)}.kp-glass{min-width:0;max-width:100%}}
 @media(max-width:680px){.kp-hero h1{font-size:clamp(35px,9.2vw,58px)}.kp-hero-actions>.kp-button{width:100%;max-width:320px;min-width:0}.kp-experiment,.kp-privacy-grid,.kp-feature-grid{grid-template-columns:minmax(0,1fr)}}
