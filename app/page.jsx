@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useState } from "react";
 import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
 import { readAiFailure } from "../src/lib/ai-response.mjs";
+import { authErrorMessage, signupNotice } from "../src/lib/auth-feedback.mjs";
 import { answerLocalQuestion } from "../src/lib/local-assistant.mjs";
 import ChatEntryReview from "../src/components/ChatEntryReview.jsx";
 import { App as CapacitorApp } from "@capacitor/app";
@@ -957,11 +958,11 @@ export default function Dashboard() {
     setAuthLoading(false);
     if (result.error) {
       if (authMode === "signup") localStorage.removeItem("konta-legal-acceptance-pending");
-      setAuthError(result.error.message);
+      setAuthError(authErrorMessage(result.error));
       return;
     }
     if (authMode === "signup" && !result.data.session) {
-      setAuthMessage("Conta criada. Confirme o e-mail para entrar com segurança.");
+      setAuthMessage(signupNotice(result.data));
       return;
     }
     await evaluateMfaSession(result.data.session);
@@ -2020,12 +2021,13 @@ export default function Dashboard() {
               <div className="password-row"><label htmlFor="auth-password">Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
               <div className="field"><LockKeyhole size={18}/><input id="auth-password" type={passwordVisible ? "text" : "password"} required value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/><button className="password-visibility" type="button" aria-label={passwordVisible ? "Ocultar senha" : "Mostrar senha"} aria-pressed={passwordVisible} onClick={()=>setPasswordVisible(!passwordVisible)}>{passwordVisible ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div>
             </>}
-            {authError && <div className="auth-error">{authError}</div>}
-            {authMessage && <div className="auth-message">{authMessage}</div>}
+            {authError && <div className="auth-error" role="alert">{authError}</div>}
+            {authMessage && <div className="auth-message" role="status">{authMessage}</div>}
+            {authMode === "signup" && authMessage && <button type="button" className="auth-recover-link" onClick={()=>{setAuthMode("recovery");setAuthError("");setAuthMessage("");}}>Recuperar acesso de uma conta existente</button>}
             {authMode === "signup" && <label className="legal-consent"><input type="checkbox" checked={legalAccepted} onChange={event=>setLegalAccepted(event.target.checked)}/><span>Li e aceito os <button type="button" onClick={()=>openLegalPage("terms")}>Termos de Uso</button> e a <button type="button" onClick={()=>openLegalPage("privacy")}>Política de Privacidade</button>.</span></label>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
             <div className="auth-divider"><span>ou</span></div>
-            <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
+            <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("");setAuthMessage("");}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
             <small className="privacy-note"><ShieldCheck size={13}/> Entre para acessar seus registros pessoais.</small>
           </form>
         </section>
