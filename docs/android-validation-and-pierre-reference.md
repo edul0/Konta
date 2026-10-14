@@ -14,7 +14,9 @@ O manifest mantém HTTPS, backup desativado, FileProvider não exportado e o cal
 
 Este ambiente não possui SDK Android/adb/emulador; somente Java 8 foi localizado no PATH. O Capacitor instalado compila com Java 21. A pipeline de validação foi ampliada para sincronizar os assets web, compilar debug, executar testes unitários e Android Lint no GitHub. Esse artefato é de validação, não uma nova release oficial assinada.
 
-Pendências antes de aprovar uma release: compilação nativa concluída; assinatura com a mesma chave da versão instalada; incremento de versionCode; instalação/atualização em aparelho; cadastro/recuperação via deep link; teclado, navegação de retorno e notificações; chamada autenticada da IA na origem nativa HTTPS localhost. Depois disso, atualizar APK, hash e manifesto de atualização juntos.
+Resultado da execução GitHub Actions 38607948703: build web, 58 testes JavaScript, assembleDebug, testDebugUnitTest e lintDebug concluídos com sucesso no commit b88a19195ddb7ae104600c444eb187c2e222ced1. Artefato de teste disponível na execução: https://github.com/edul0/Konta/actions/runs/38607948703
+
+Pendências antes de aprovar uma release: assinatura com a mesma chave da versão instalada; incremento de versionCode; instalação/atualização em aparelho; cadastro/recuperação via deep link; teclado, navegação de retorno e notificações; chamada autenticada da IA na origem nativa HTTPS localhost. Depois disso, atualizar APK, hash e manifesto de atualização juntos. A correção CORS da IA está no código, mas a publicação Supabase foi negada por permissão em 14/10/2026; a função ativa ainda respondeu 403 ao preflight de https://localhost.
 
 ## Pierre como referência
 
@@ -35,10 +37,12 @@ A abordagem é especificar comportamento observável e desenvolver código próp
 
 ## Restrição de custo das integrações
 
-Open Finance e WhatsApp devem funcionar sem contratar serviços pagos. Não ativar testes com cobrança posterior, excedentes automáticos nem planos comerciais para viabilizar essas funções.
+Requisito confirmado pelo usuário: solução permanente com custo zero para Open Finance e WhatsApp. Não ativar testes temporários, franquias com excedentes, cobrança posterior nem planos comerciais para viabilizar essas funções. Uma oferta gratuita vigente de terceiros não prova permanência e não deve ser apresentada como solução definitiva.
 
 A Pluggy documenta o conector MeuPluggy/200 como proxy gratuito para dados que o titular já conectou no portal pessoal, com onboarding externo, até cinco conexões ativas por titular e sem garantias comerciais. É uma alternativa a investigar e testar, não uma integração disponível no Desaperta. A oferta comercial para onboarding dentro do produto é paga. Fonte: https://www.pluggy.ai/precos
 
 Sandboxes de fornecedores servem para demonstração e testes; não substituem acesso aos dados reais de usuários. Se não houver acesso gratuito elegível, manter importação OFX/CSV e registro manual, identificados como importação, sem anunciar sincronização Open Finance.
 
 Para WhatsApp, verificar a tabela vigente da Meta, elegibilidade e eventual franquia antes de configurar automação. A API tem cobrança por mensagens e não se deve prometer uso ilimitado gratuito. Se a opção gratuita não for viável, manter conversa e lembretes no app/PWA; compartilhamento manual pelo usuário é uma alternativa separada e não representa um bot integrado. Fonte: https://whatsappbusiness.com/products/platform-pricing/
+
+Base permanente escolhida enquanto não houver integração que cumpra o requisito: importação OFX/CSV e cadastro manual para entrada de dados, consultas locais no chat e notificações locais no Android. Não apresentar essa base como Open Finance automático nem como bot do WhatsApp. A análise opcional por Gemini é separada e depende de serviço externo; não prometer IA externa ilimitada gratuita. Hospedagem e backend existentes também possuem condições próprias, independentes do custo das integrações.
