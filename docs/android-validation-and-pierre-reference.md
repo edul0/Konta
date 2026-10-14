@@ -16,6 +16,10 @@ Este ambiente não possui SDK Android/adb/emulador; somente Java 8 foi localizad
 
 Resultado da execução GitHub Actions 38607948703: build web, 58 testes JavaScript, assembleDebug, testDebugUnitTest e lintDebug concluídos com sucesso no commit b88a19195ddb7ae104600c444eb187c2e222ced1. Artefato de teste disponível na execução: https://github.com/edul0/Konta/actions/runs/38607948703
 
+O artefato foi baixado e inspecionado: o APK de validação contém a marca Desaperta e a revisão editável do chat; não contém outro APK dentro dos assets. SHA-256: `d20704a7fdcc8cd47651972cad57aa16e8a1aacbd275e1b2101de9ed1dd0a3c9`. Trata-se de debug, não de substituto da release pública. Não desinstale o aplicativo existente para forçar instalação desse pacote.
+
+Antes de publicar uma release assinada, executar em Linux com SDK configurado: `node scripts/validate-android-release.mjs public/downloads/Konta-latest.apk CAMINHO_DO_APK_RELEASE`. O script usa apksigner e apkanalyzer para verificar assinaturas, mesmo certificado e applicationId, ausência de debuggable e versionCode crescente. Ainda não foi executado com uma nova release assinada, pois a chave original não foi localizada.
+
 Pendências antes de aprovar uma release: assinatura com a mesma chave da versão instalada; incremento de versionCode; instalação/atualização em aparelho; cadastro/recuperação via deep link; teclado, navegação de retorno e notificações; chamada autenticada da IA na origem nativa HTTPS localhost. Depois disso, atualizar APK, hash e manifesto de atualização juntos. A correção CORS da IA está no código, mas a publicação Supabase foi negada por permissão em 14/10/2026; a função ativa ainda respondeu 403 ao preflight de https://localhost.
 
 ## Pierre como referência
