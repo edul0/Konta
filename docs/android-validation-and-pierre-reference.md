@@ -1,0 +1,32 @@
+# Validação Android e referência funcional
+
+Data: 14 de outubro de 2026.
+
+## Android
+
+O APK distribuído em `public/downloads/Konta-latest.apk` corresponde à Beta 15. Seu SHA-256 confere com `public/app-update.json`: `61a4bb399562d92b6ce05491e9eacceca4876991a62b3d9978911f62a0b6049f`.
+
+O pacote contém arquivos de assinatura, mas não foi verificada a assinatura criptográfica com apksigner. O JavaScript empacotado não contém a marca Desaperta, o editor de revisão do chat nem as consultas locais recentes. Atualizar o site não atualiza os arquivos embarcados nesse APK.
+
+O manifest mantém HTTPS, backup desativado, FileProvider não exportado e o callback `nexofinancas://auth/callback`. MainActivity bloqueia capturas e toques com janela sobreposta. A configuração e o nome visível foram corrigidos para Desaperta, mantendo o applicationId para preservar compatibilidade de atualizações. A função de IA passou a autorizar a origem nativa `https://localhost`; antes apenas `http://localhost` estava na lista, incompatível com androidScheme HTTPS.
+
+Este ambiente não possui SDK Android/adb/emulador; somente Java 8 foi localizado no PATH. O Capacitor instalado compila com Java 21. A pipeline de validação foi ampliada para sincronizar os assets web, compilar debug, executar testes unitários e Android Lint no GitHub. Esse artefato é de validação, não uma nova release oficial assinada.
+
+Pendências antes de aprovar uma release: compilação nativa concluída; assinatura com a mesma chave da versão instalada; incremento de versionCode; instalação/atualização em aparelho; cadastro/recuperação via deep link; teclado, navegação de retorno e notificações; chamada autenticada da IA na origem nativa HTTPS localhost. Depois disso, atualizar APK, hash e manifesto de atualização juntos.
+
+## Pierre como referência
+
+Fonte pública: https://lp.pierre.finance/lp/converse. As funções abaixo são anunciadas pelo fornecedor; não foi feita validação de sua implementação interna ou descompilação.
+
+| Função de referência | Situação no Desaperta | Próximo passo |
+| --- | --- | --- |
+| Conversa financeira | Gemini, cálculos locais e rascunhos com confirmação | Testar com conta autenticada |
+| Vencimentos e recorrências | Planejamento, avisos, identificação de padrões; agora consultáveis no chat | Validar notificações no Android |
+| Metas | Metas cadastradas e progresso; consulta no chat | Testar aportes e atualização de progresso |
+| Categorias e relatórios | Categorias, regras, gráficos e importação OFX/CSV | Validar dados importados reais |
+| Consolidação automática por Open Finance | Importação manual; integração automática não validada | Escolher provedor, credenciais e consentimento bancário |
+| WhatsApp | Chat dentro do app | Configurar integração oficial e autenticação do remetente |
+| Investimentos consolidados | Reservas e contas cadastradas | Fonte de dados e apresentação própria para investimentos |
+| Alertas de cobranças fora do padrão | Deduplicação de importações e padrões recorrentes | Implementar anomalias explicáveis; não declarar fraude automaticamente |
+
+A abordagem é especificar comportamento observável e desenvolver código próprio. Copiar uma interface ou descompilar um cliente não fornece acesso às APIs, aos dados bancários nem à infraestrutura de IA do outro serviço.

@@ -27,3 +27,22 @@ test("resumo mostra maiores categorias e receitas separadas", () => {
   assert.match(answerLocalQuestion("Resumo do meu mês", data, now).answer, /Maiores categorias/);
   assert.match(answerLocalQuestion("Quanto recebi este mês?", { transactions: [entry(2000, "2026-10-09", { direction: "income" })] }, now).answer, /2.000,00/);
 });
+
+test("consulta vencimentos locais excluindo parcelas pagas e datas distantes", () => {
+  const reply = answerLocalQuestion("O que vence nos próximos dias?", { installments: [
+    { id: 1, amount: 100, status: "pending", due_date: "2026-10-11", installment_number: 1 },
+    { id: 2, amount: 999, status: "paid", due_date: "2026-10-11", installment_number: 2 },
+    { id: 3, amount: 800, status: "pending", due_date: "2026-12-01", installment_number: 3 }
+  ] }, now);
+  assert.match(reply.answer, /100,00/);
+  assert.doesNotMatch(reply.answer, /999,00|800,00/);
+});
+
+test("sugestão recorrente é hipótese e consulta metas não movimenta dinheiro", () => {
+  const recurring = answerLocalQuestion("Quais são meus gastos recorrentes?", { transactions: [entry(30, "2026-08-08", { description: "Netflix" }), entry(30, "2026-09-08", { description: "Netflix" }), entry(30, "2026-10-08", { description: "Netflix" })] }, now);
+  assert.match(recurring.answer, /Netflix/);
+  assert.match(recurring.answer, /não assinaturas confirmadas/);
+  const goals = answerLocalQuestion("Como estão minhas metas?", { goals: [{ title: "Viagem", current_amount: 200, target_amount: 1000, status: "active" }] }, now);
+  assert.match(goals.answer, /Viagem/);
+  assert.match(goals.answer, /nenhum dinheiro é transferido/);
+});

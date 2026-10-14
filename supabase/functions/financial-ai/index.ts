@@ -8,6 +8,7 @@ const allowedOrigins = new Set([
   "https://konta-sable.vercel.app",
   "https://desaperta.vistall.com.br",
   "http://localhost",
+  "https://localhost",
   "capacitor://localhost"
 ]);
 const number = (value: unknown) => Number(value || 0);

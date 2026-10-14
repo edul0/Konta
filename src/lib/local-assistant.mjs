@@ -1,5 +1,7 @@
 import { normalizeText, roundMoney } from "../../supabase/functions/financial-ai/financial-engine.mjs";
 import { calculateBalances } from "./financial-simulation.js";
+import { buildActionCenter } from "./action-center.mjs";
+import { detectRecurringCandidates } from "./financial-intelligence.mjs";
 
 const money = new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" });
 const dateKey = (value) => new Intl.DateTimeFormat("en-CA", { timeZone: "America/Sao_Paulo" }).format(new Date(value));
@@ -9,6 +11,19 @@ export function answerLocalQuestion(question, data, referenceDate = new Date()) 
   const text = normalizeText(question);
   const today = dateKey(referenceDate);
   const basis = "Cálculo no seu aparelho, sem envio ao Gemini. Considera os registros carregados; dados não cadastrados ficam fora.";
+  if (/o que vence|proximos vencimentos|contas (?:a pagar|vencendo)|compromissos pendentes/.test(text)) {
+    const upcoming = buildActionCenter(data, referenceDate).filter((item) => ["installment", "obligation"].includes(item.kind));
+    const visible = upcoming.slice(0, 5);
+    return { answer: visible.length ? `Compromissos cadastrados em atraso ou com vencimento nos próximos 14 dias:\n\n${visible.map((item) => `• ${item.title}: ${money.format(item.amount)} — ${item.description}`).join("\n")}${upcoming.length > 5 ? `\n\nHá mais ${upcoming.length - 5} na área de Planejamento.` : ""}\n\nConfira os pagamentos já feitos antes de considerar estes valores pendentes.` : "Não encontrei parcelas ou compromissos cadastrados em atraso ou vencendo nos próximos 14 dias. Contas que você ainda não cadastrou ficam fora desta consulta.", basis };
+  }
+  if (/assinaturas|gastos recorrentes|recorrencias/.test(text) && !/quanto|gastei|gasto total/.test(text)) {
+    const candidates = detectRecurringCandidates(data.transactions || [], data.obligations || [], referenceDate).filter((item) => item.direction === "expense").slice(0, 5);
+    return { answer: candidates.length ? `Encontrei possíveis gastos recorrentes no seu histórico:\n\n${candidates.map((item) => `• ${item.title}: cerca de ${money.format(item.amount)} — ${item.occurrences} ocorrências`).join("\n")}\n\nSão padrões sugeridos, não assinaturas confirmadas. Revise em Planejamento antes de cadastrar.` : "Não encontrei novos padrões recorrentes suficientes para sugerir uma assinatura. Preciso de registros em meses diferentes; compromissos já cadastrados não aparecem como novas sugestões.", basis };
+  }
+  if (/como estao.*metas|progresso.*metas|minhas metas/.test(text)) {
+    const goals = (data.goals || []).filter((goal) => goal.status === "active" || goal.status === "paused");
+    return { answer: goals.length ? `Suas metas cadastradas:\n\n${goals.slice(0, 5).map((goal) => `• ${goal.title}: ${money.format(Number(goal.current_amount || 0))} de ${money.format(Number(goal.target_amount || 0))}${goal.status === "paused" ? " (pausada)" : ""}`).join("\n")}\n\nO progresso acompanha os valores registrados; nenhum dinheiro é transferido.` : "Você ainda não tem metas ativas ou pausadas cadastradas. Crie uma meta para acompanhar seu progresso.", basis };
+  }
   if (/^(?:qual (?:e )?o |quanto (?:tenho de )?|meu )?saldo(?: disponivel| cadastrado)?\??$/.test(text) || /quanto tenho na caixinha/.test(text)) {
     const balance = calculateBalances(data);
     return { answer: text.includes("caixinha") ? `Sua Caixinha cadastrada tem ${money.format(balance.reservedBalance)} e fica separada do dinheiro para gastos.` : `Seu saldo disponível cadastrado é ${money.format(balance.availableBalance)}. A Caixinha de ${money.format(balance.reservedBalance)} fica separada. Esse saldo depende de você manter seus registros atualizados.`, basis };
