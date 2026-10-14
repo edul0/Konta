@@ -19,7 +19,7 @@ test("programa lembretes de 7, 3, 1 dia e no vencimento", () => {
     "Parcela 2 de 6 vence amanhã",
     "Parcela 2 de 6 vence hoje"
   ]);
-  assert.equal(result.notifications[0].at.toISOString(), "2026-08-18T12:00:00.000Z");
+  assert.equal(result.notifications[0].at.toISOString(), new Date("2026-08-18T09:00:00").toISOString());
   assert.equal(result.immediateKeys.length, 0);
 });
 

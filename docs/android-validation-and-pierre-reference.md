@@ -30,3 +30,13 @@ Fonte pública: https://lp.pierre.finance/lp/converse. As funções abaixo são 
 | Alertas de cobranças fora do padrão | Deduplicação de importações e padrões recorrentes | Implementar anomalias explicáveis; não declarar fraude automaticamente |
 
 A abordagem é especificar comportamento observável e desenvolver código próprio. Copiar uma interface ou descompilar um cliente não fornece acesso às APIs, aos dados bancários nem à infraestrutura de IA do outro serviço.
+
+## Restrição de custo das integrações
+
+Open Finance e WhatsApp devem funcionar sem contratar serviços pagos. Não ativar testes com cobrança posterior, excedentes automáticos nem planos comerciais para viabilizar essas funções.
+
+A Pluggy documenta o conector MeuPluggy/200 como proxy gratuito para dados que o titular já conectou no portal pessoal, com onboarding externo, até cinco conexões ativas por titular e sem garantias comerciais. É uma alternativa a investigar e testar, não uma integração disponível no Desaperta. A oferta comercial para onboarding dentro do produto é paga. Fonte: https://www.pluggy.ai/precos
+
+Sandboxes de fornecedores servem para demonstração e testes; não substituem acesso aos dados reais de usuários. Se não houver acesso gratuito elegível, manter importação OFX/CSV e registro manual, identificados como importação, sem anunciar sincronização Open Finance.
+
+Para WhatsApp, verificar a tabela vigente da Meta, elegibilidade e eventual franquia antes de configurar automação. A API tem cobrança por mensagens e não se deve prometer uso ilimitado gratuito. Se a opção gratuita não for viável, manter conversa e lembretes no app/PWA; compartilhamento manual pelo usuário é uma alternativa separada e não representa um bot integrado. Fonte: https://whatsappbusiness.com/products/platform-pricing/
