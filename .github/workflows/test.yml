@@ -37,6 +37,8 @@ jobs:
           java-version: 21
       - run: npm ci
       - run: npm run build
+      - name: Exclude website APK downloads from the native bundle
+        run: node -e "require('node:fs').rmSync('dist/downloads', { recursive:true, force:true })"
       - run: npx cap sync android
       - uses: android-actions/setup-android@v4
       - name: Install Android SDK components

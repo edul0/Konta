@@ -8,6 +8,8 @@ O APK distribuído em `public/downloads/Konta-latest.apk` corresponde à Beta 15
 
 O pacote contém arquivos de assinatura, mas não foi verificada a assinatura criptográfica com apksigner. O JavaScript empacotado não contém a marca Desaperta, o editor de revisão do chat nem as consultas locais recentes. Atualizar o site não atualiza os arquivos embarcados nesse APK.
 
+O APK antigo também contém outro APK em `assets/public/downloads/Konta-latest.apk`. A validação nativa remove os downloads da pasta de build antes da sincronização Capacitor para evitar empacotar instaladores dentro do instalador. O arquivo publicado no site permanece intacto.
+
 O manifest mantém HTTPS, backup desativado, FileProvider não exportado e o callback `nexofinancas://auth/callback`. MainActivity bloqueia capturas e toques com janela sobreposta. A configuração e o nome visível foram corrigidos para Desaperta, mantendo o applicationId para preservar compatibilidade de atualizações. A função de IA passou a autorizar a origem nativa `https://localhost`; antes apenas `http://localhost` estava na lista, incompatível com androidScheme HTTPS.
 
 Este ambiente não possui SDK Android/adb/emulador; somente Java 8 foi localizado no PATH. O Capacitor instalado compila com Java 21. A pipeline de validação foi ampliada para sincronizar os assets web, compilar debug, executar testes unitários e Android Lint no GitHub. Esse artefato é de validação, não uma nova release oficial assinada.
