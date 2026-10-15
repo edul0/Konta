@@ -1,6 +1,6 @@
 {
-  "name": "Konta — Finanças com IA",
-  "short_name": "Konta",
+  "name": "Desaperta — Finanças com IA",
+  "short_name": "Desaperta",
   "description": "Organize receitas, gastos, parcelas, assinaturas e metas em um só lugar.",
   "start_url": "/",
   "scope": "/",
@@ -10,6 +10,6 @@
   "lang": "pt-BR",
   "categories": ["finance", "productivity"],
   "icons": [
-    { "src": "/konta-icon.png", "sizes": "1024x1024", "type": "image/png", "purpose": "any maskable" }
+    { "src": "/desaperta-mark.svg", "sizes": "any", "type": "image/svg+xml", "purpose": "any maskable" }
   ]
 }

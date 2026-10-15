@@ -1,11 +1,16 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
+import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
+import { readAiFailure } from "../src/lib/ai-response.mjs";
+import { authErrorMessage, signupNotice } from "../src/lib/auth-feedback.mjs";
+import { ONLINE_AI_PROTOCOL, validateEntryDraft } from "../supabase/functions/financial-ai/ai-contract.mjs";
+import ChatEntryReview from "../src/components/ChatEntryReview.jsx";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
 import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
 import { categoryForDescription } from "../src/lib/category-rules.mjs";
-import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
+import { parseBrazilianNumber } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
 import { analyzeBankImport } from "../src/lib/bank-dedup.mjs";
@@ -20,14 +25,16 @@ import {
   Trash2, Wallet, X
 } from "lucide-react";
 
+const KontaPresentation = lazy(() => import("../src/components/KontaPresentation.jsx"));
 const FinancialCharts = lazy(() => import("../src/components/FinancialCharts.jsx"));
 
 const AUTH_CALLBACK_URL = "nexofinancas://auth/callback";
 const WEB_APP_URL = "https://konta-sable.vercel.app";
+const VISTALL_URL = "https://vistall.com.br";
 const WEB_AUTH_CALLBACK_URL = `${WEB_APP_URL}/auth/callback`;
 const LEGAL_VERSION = "4 de agosto de 2026";
 const AI_POLICY_VERSION = "2026-08-03-v2";
-const AI_CONSENT_NOTICE = "Autorizo a Konta a enviar ao Google Gemini minha pergunta, até 10 mensagens recentes e somente o contexto financeiro necessário: resumos, categorias, valores e, quando indispensáveis, descrições recentes. No plano gratuito, o Google pode usar o conteúdo para melhorar seus produtos. Posso revogar esta autorização quando quiser.";
+const AI_CONSENT_NOTICE = "Autorizo a Desaperta a enviar ao Google Gemini minha pergunta, até 10 mensagens recentes e somente o contexto financeiro necessário: resumos, categorias, valores e, quando indispensáveis, descrições recentes. No plano gratuito, o Google pode usar o conteúdo para melhorar seus produtos. Posso revogar esta autorização quando quiser.";
 const getNativeAuthCallbackUrl = (recovery = false) =>
   recovery ? `${AUTH_CALLBACK_URL}?type=recovery` : AUTH_CALLBACK_URL;
 
@@ -199,12 +206,25 @@ export default function Dashboard() {
   const [period, setPeriod] = useState("Este mês");
   const [active, setActive] = useState("Início");
   const [chat, setChat] = useState(false);
+  const [passwordVisible, setPasswordVisible] = useState(false);
   const [input, setInput] = useState("");
   const [pendingEntry, setPendingEntry] = useState(null);
   const [messages, setMessages] = useState([
-    { from: "ai", text: "Olá! Eu sou a Konta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
+    { from: "ai", text: "Olá! Eu sou a Desaperta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
   ]);
   const [aiThinking, setAiThinking] = useState(false);
+  const chatRequestInFlight = useRef(false);
+  useEffect(() => {
+    const heading = document.querySelector(".content > header h1");
+    if (!heading) return;
+    window.scrollTo({ top: 0, behavior: "instant" });
+    heading.focus({ preventScroll: true });
+  }, [active]);
+  useEffect(() => {
+    if (!chat) return;
+    const conversation = document.querySelector(".chat-body");
+    if (conversation) conversation.scrollTop = conversation.scrollHeight;
+  }, [chat, messages, aiThinking, pendingEntry]);
   const [aiConsent, setAiConsent] = useState(false);
   const [aiConsentLoaded, setAiConsentLoaded] = useState(false);
   const [aiConsentSaving, setAiConsentSaving] = useState(false);
@@ -507,11 +527,24 @@ export default function Dashboard() {
       return;
     }
     setAiConsent(false);
-    setNotice("Acesso da IA externa revogado. Registros e simulações locais continuam funcionando.");
+    setNotice("Autorização da IA revogada. A conversa ficará indisponível até uma nova autorização; você ainda pode usar os formulários do aplicativo.");
   };
 
   const send = async (text = input) => {
-    if (!text.trim() || aiThinking) return;
+    if (typeof text !== "string" || !text.trim() || chatRequestInFlight.current) return;
+    text = text.trim();
+    if (text.length > 700) {
+      setMessages((m) => [...m, { from: "ai", text: "Use até 700 caracteres por mensagem." }]);
+      return;
+    }
+    if (!navigator.onLine) {
+      setMessages((m) => [...m, { from: "ai", text: "A assistente funciona online. Conecte-se à internet para continuar; nenhum registro foi enviado." }]);
+      return;
+    }
+    if (dataLoading) {
+      setMessages((m) => [...m, { from: "ai", text: "Estou atualizando seus registros. Aguarde um instante antes de perguntar." }]);
+      return;
+    }
     setMessages((m) => [...m, { from: "user", text }]);
     setInput("");
     if (!supabase) {
@@ -519,39 +552,23 @@ export default function Dashboard() {
       return;
     }
     const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
-    if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
-      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
-      const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
-      const total = parseBrazilianNumber(amountMatch?.[1]);
-      const count = Math.max(1, Number(installmentMatch?.[1] || 1));
-      const monthlyIncome = Number(incomeProfile?.net_salary || 0);
-      const today = new Date();
-      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
-      const recurringTotal = liveData.obligations.filter((item) =>
-        item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
-      ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const pendingInstallments = liveData.installments.filter((item) => {
-        const due = new Date(`${item.due_date}T12:00:00`);
-        return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
-      }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const currentBalance = calculateBalances(liveData).availableBalance;
-      if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
-      else {
-        const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
-        const installmentValue = scenario.installmentAmount;
-        const remaining = scenario.projectedBalance;
-        const monthlyCapacity = monthlyIncome > 0 ? monthlyIncome - recurringTotal - pendingInstallments - installmentValue : null;
-        setMessages((m) => [...m, { from: "ai", text: `Seu saldo atual cadastrado é ${money(currentBalance)}. ${count > 1 ? `Em ${count}x, cada parcela seria de ${money(installmentValue)}.` : `A compra sairia por ${money(total)}.`} Reservando também ${money(recurringTotal + pendingInstallments)} para compromissos pendentes deste mês, sobrariam aproximadamente ${money(remaining)}. ${monthlyCapacity === null ? "Cadastre sua renda líquida para eu comparar também com sua capacidade mensal." : `Pela sua renda mensal, a folga estimada seria ${money(monthlyCapacity)}.`} ${remaining < 0 ? "Esse cenário deixaria o saldo projetado negativo." : "Gastos variáveis futuros ainda não estão incluídos."}` }]);
-      }
-      return;
-    }
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
-        const { data: userData } = await supabase.auth.getUser();
-        const resolvedPendingEntry = {
-          ...pendingEntry,
-          category: categoryForDescription(pendingEntry.description, pendingEntry.category, liveData.rules)
-        };
+        let resolvedPendingEntry;
+        try {
+          resolvedPendingEntry = validateEntryDraft({ ...pendingEntry, amount: Number(pendingEntry.amount) });
+        } catch (error) {
+          setMessages((m) => [...m, { from: "ai", text: error.message }]);
+          return;
+        }
+        chatRequestInFlight.current = true;
+        setAiThinking(true);
+        try {
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (userError || !userData.user) {
+          setMessages((m) => [...m, { from: "ai", text: "Sua sessão expirou. Entre novamente antes de confirmar o registro." }]);
+          return;
+        }
         const { error } = await supabase.from("transactions").insert({
           ...resolvedPendingEntry, user_id: userData.user?.id, source: "manual", pending: false,
           metadata: { registered_via: "app_chat" }
@@ -561,8 +578,15 @@ export default function Dashboard() {
         } else {
           setMessages((m) => [...m, { from: "ai", text: `Pronto! ${pendingEntry.direction === "income" ? "Receita" : "Despesa"} de ${money(pendingEntry.amount)} registrada em ${resolvedPendingEntry.category}.` }]);
           setDataVersion((version) => version + 1);
+          setPendingEntry(null);
         }
-        setPendingEntry(null);
+        } catch {
+          setMessages((m) => [...m, { from: "ai", text: "Não recebi a confirmação do registro. Confira suas movimentações antes de tentar novamente." }]);
+          setPendingEntry(null);
+        } finally {
+          chatRequestInFlight.current = false;
+          setAiThinking(false);
+        }
         return;
       }
       if (/^(nao|n|cancelar|cancela)$/.test(answer)) {
@@ -573,36 +597,47 @@ export default function Dashboard() {
       setMessages((m) => [...m, { from: "ai", text: "Responda “sim” para registrar ou “não” para cancelar." }]);
       return;
     }
-    const understoodEntry = understandFinancialEntry(text);
-    if (understoodEntry) {
-      setPendingEntry(understoodEntry);
-      const date = new Date(understoodEntry.occurred_at).toLocaleDateString("pt-BR");
-      setMessages((m) => [...m, { from: "ai", text: `Entendi: ${understoodEntry.direction === "income" ? "receita" : "despesa"} de ${money(understoodEntry.amount)}, categoria ${understoodEntry.category}, em ${date}. Posso registrar? Responda “sim” ou “não”.` }]);
-      return;
-    }
     const history = messages.slice(-10).map((message) => ({
       role: message.from === "ai" ? "model" : "user",
-      text: message.text
+      text: message.text.slice(0, 500)
     }));
     if (!aiConsent) {
       setMessages((m) => [...m, { from: "ai", text: "Essa pergunta precisa da análise externa do Gemini. Primeiro leia e autorize o processamento no aviso de privacidade do chat. Nenhum dado foi enviado." }]);
       return;
     }
+    chatRequestInFlight.current = true;
     setAiThinking(true);
     try {
       const { data, error } = await supabase.functions.invoke("financial-ai", {
         body: { question: text, history }
       });
-      const reply = error
-        ? "Não consegui analisar seus dados agora. Tente novamente em alguns instantes."
-        : data?.answer || "Não encontrei dados suficientes para responder com segurança.";
+      const failure = error || data?.error ? await readAiFailure(error, data) : null;
+      if (failure?.code === "AI_CONSENT_REQUIRED") setAiConsent(false);
+      if (failure) {
+        setMessages((m) => [...m, { from: "ai", text: failure.text }]);
+        return;
+      }
+      if (data?.protocolVersion !== ONLINE_AI_PROTOCOL || typeof data.answer !== "string" || !data.answer.trim()) {
+        setMessages((m) => [...m, { from: "ai", text: "O serviço online precisa ser atualizado. A assistente não usará respostas locais. Tente novamente após a atualização do serviço." }]);
+        return;
+      }
+      let draft = null;
+      try {
+        if (!Object.hasOwn(data, "proposedEntry")) throw new Error("Missing draft field");
+        draft = data.proposedEntry === null ? null : validateEntryDraft(data.proposedEntry);
+      } catch {
+        setMessages((m) => [...m, { from: "ai", text: "A IA enviou um registro inválido. Nada foi salvo. Reformule a mensagem e tente novamente." }]);
+        return;
+      }
+      if (draft) setPendingEntry(draft);
       setMessages((m) => [...m, {
-        from: "ai", text: reply,
-        basis: !error && Array.isArray(data?.basis) ? `Base consultada em ${new Date(`${data.referenceDate}T12:00:00`).toLocaleDateString("pt-BR")}: ${data.basis.join(" · ")}` : ""
+        from: "ai", text: data.answer,
+        basis: "Análise online pelo Gemini, com os registros consultados no servidor."
       }]);
     } catch {
       setMessages((m) => [...m, { from: "ai", text: "Perdi a conexão durante a análise. Confira sua internet e tente de novo." }]);
     } finally {
+      chatRequestInFlight.current = false;
       setAiThinking(false);
     }
   };
@@ -915,11 +950,11 @@ export default function Dashboard() {
     setAuthLoading(false);
     if (result.error) {
       if (authMode === "signup") localStorage.removeItem("konta-legal-acceptance-pending");
-      setAuthError(result.error.message);
+      setAuthError(authErrorMessage(result.error));
       return;
     }
     if (authMode === "signup" && !result.data.session) {
-      setAuthMessage("Conta criada. Confirme o e-mail para entrar com segurança.");
+      setAuthMessage(signupNotice(result.data));
       return;
     }
     await evaluateMfaSession(result.data.session);
@@ -1102,7 +1137,7 @@ export default function Dashboard() {
     setEditEntrySaving(false);
     setEditingEntry(null);
     setDataVersion((version) => version + 1);
-    setNotice(learned ? "Movimentação corrigida. A Konta aprendeu essa categoria para as próximas vezes." : "Movimentação corrigida com sucesso.");
+    setNotice(learned ? "Movimentação corrigida. A Desaperta aprendeu essa categoria para as próximas vezes." : "Movimentação corrigida com sucesso.");
   };
 
   const deleteEntry = async (entry) => {
@@ -1439,7 +1474,7 @@ export default function Dashboard() {
     const factors = await supabase.auth.mfa.listFactors();
     const staleFactors = [...(factors.data?.totp || [])].filter((factor) => factor.status !== "verified");
     for (const factor of staleFactors) await supabase.auth.mfa.unenroll({ factorId: factor.id }).catch(() => {});
-    const enrollment = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "Konta" });
+    const enrollment = await supabase.auth.mfa.enroll({ factorType: "totp", friendlyName: "Desaperta" });
     setMfaLoading(false);
     if (enrollment.error) {
       setNotice("Não foi possível iniciar a verificação em duas etapas.");
@@ -1807,7 +1842,7 @@ export default function Dashboard() {
       <main className="auth-shell">
         <section className="auth-brand">
           <div className="auth-brand-inner">
-            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div>
             <span className="auth-kicker"><ShieldCheck size={16}/> Recuperação protegida</span>
             <h1>Crie uma nova senha.</h1>
             <p>Use uma senha exclusiva para manter seus dados financeiros protegidos.</p>
@@ -1832,7 +1867,7 @@ export default function Dashboard() {
       <main className="auth-shell">
         <section className="auth-brand">
           <div className="auth-brand-inner">
-            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div>
             <span className="auth-kicker"><Fingerprint size={16}/> Segunda etapa de segurança</span>
             <h1>Confirme que é você.</h1>
             <p>Sua senha foi aceita. Seus dados continuam bloqueados até a confirmação pelo aplicativo autenticador.</p>
@@ -1857,31 +1892,31 @@ export default function Dashboard() {
   if (!authenticated && (publicView === "privacy" || publicView === "terms")) {
     const privacy = publicView === "privacy";
     return <main className="legal-shell">
-      <nav className="legal-nav"><button className="lp-brand" onClick={closeLegalPage}><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></button><button className="legal-back" onClick={closeLegalPage}>← Voltar</button></nav>
+      <nav className="legal-nav"><button className="lp-brand" onClick={closeLegalPage}><span><img src="/desaperta-mark.svg" alt=""/></span><b>desaperta</b></button><button className="legal-back" onClick={closeLegalPage}>← Voltar</button></nav>
       <article className="legal-document">
         <p className="eyebrow">DOCUMENTO PÚBLICO</p>
         <h1>{privacy ? "Política de Privacidade" : "Termos de Uso"}</h1>
         <p className="legal-updated">Versão atualizada em {LEGAL_VERSION}.</p>
         {privacy ? <>
-          <section><h2>1. Sobre esta política</h2><p>Esta política explica como a Konta trata informações quando você cria uma conta e usa os recursos de organização financeira. A Konta é uma ferramenta de finanças pessoais e não é banco, instituição de pagamento, consultoria de investimentos ou participante do Open Finance.</p></section>
+          <section><h2>1. Sobre esta política</h2><p>Esta política explica como a Desaperta trata informações quando você cria uma conta e usa os recursos de organização financeira. A Desaperta é uma ferramenta de finanças pessoais e não é banco, instituição de pagamento, consultoria de investimentos ou participante do Open Finance.</p></section>
           <section><h2>2. Dados tratados</h2><p>Tratamos dados de cadastro e autenticação, como e-mail e identificadores técnicos de sessão; perfil escolhido pelo usuário; contas financeiras cadastradas manualmente; transações, categorias, parcelas, assinaturas, metas, orçamentos e informações de renda; preferências do aplicativo; registros técnicos necessários para segurança e funcionamento.</p></section>
-          <section><h2>3. Importação de extratos</h2><p>Arquivos CSV e OFX são processados para extrair e normalizar data, descrição, valor, instituição e conta. O aplicativo não solicita senha bancária. O arquivo original não é mantido pela Konta após o processamento normal no dispositivo; os lançamentos confirmados são armazenados na conta do usuário.</p></section>
-          <section><h2>4. Inteligência artificial</h2><p>O chat usa o Google Gemini somente após consentimento específico. Para responder, a Konta pode enviar ao provedor a pergunta, mensagens recentes e o contexto financeiro estritamente necessário. O conteúdo enviado fica sujeito também aos termos e à política do Google. Não envie senhas, documentos, números completos de cartão ou outros segredos pelo chat.</p></section>
+          <section><h2>3. Importação de extratos</h2><p>Arquivos CSV e OFX são processados para extrair e normalizar data, descrição, valor, instituição e conta. O aplicativo não solicita senha bancária. O arquivo original não é mantido pela Desaperta após o processamento normal no dispositivo; os lançamentos confirmados são armazenados na conta do usuário.</p></section>
+          <section><h2>4. Inteligência artificial</h2><p>O chat usa o Google Gemini somente após consentimento específico. Para responder, a Desaperta pode enviar ao provedor a pergunta, mensagens recentes e o contexto financeiro estritamente necessário. O conteúdo enviado fica sujeito também aos termos e à política do Google. Não envie senhas, documentos, números completos de cartão ou outros segredos pelo chat.</p></section>
           <section><h2>5. Finalidades e bases</h2><p>Os dados são usados para autenticar o usuário, entregar os recursos solicitados, sincronizar registros, calcular relatórios e projeções, prevenir abuso, manter segurança e cumprir obrigações legais. O consentimento é usado quando exigido, inclusive para o envio de contexto ao serviço de IA.</p></section>
           <section><h2>6. Operadores e armazenamento</h2><p>O Supabase fornece autenticação, banco de dados e funções de servidor. A Vercel hospeda a aplicação web. O Google processa as solicitações enviadas ao Gemini. Esses fornecedores podem processar dados fora do Brasil conforme seus contratos e mecanismos legais aplicáveis.</p></section>
-          <section><h2>7. Segurança e limites</h2><p>A comunicação usa HTTPS/TLS e o banco aplica isolamento de registros por usuário. A Konta não afirma oferecer criptografia ponta a ponta nem criptografia individual de todos os campos financeiros. Nenhum sistema é invulnerável; mantenha sua senha protegida e ative a verificação em duas etapas quando disponível.</p></section>
+          <section><h2>7. Segurança e limites</h2><p>A comunicação usa HTTPS/TLS e o banco aplica isolamento de registros por usuário. A Desaperta não afirma oferecer criptografia ponta a ponta nem criptografia individual de todos os campos financeiros. Nenhum sistema é invulnerável; mantenha sua senha protegida e ative a verificação em duas etapas quando disponível.</p></section>
           <section><h2>8. Retenção, controle e direitos</h2><p>Os registros permanecem enquanto a conta estiver ativa ou pelo prazo necessário às finalidades informadas e obrigações legais. No perfil, você pode corrigir informações, limpar dados e solicitar a exclusão da conta. Também pode revogar o consentimento da IA. Algumas cópias residuais podem permanecer temporariamente em backups técnicos.</p></section>
-          <section><h2>9. Crianças e alterações</h2><p>A Konta não foi projetada para menores de 18 anos. Esta política pode mudar para refletir melhorias, novos fornecedores ou exigências legais; alterações relevantes serão informadas no aplicativo e terão nova data de versão.</p></section>
+          <section><h2>9. Crianças e alterações</h2><p>A Desaperta não foi projetada para menores de 18 anos. Esta política pode mudar para refletir melhorias, novos fornecedores ou exigências legais; alterações relevantes serão informadas no aplicativo e terão nova data de versão.</p></section>
         </> : <>
-          <section><h2>1. Aceitação e finalidade</h2><p>Ao criar uma conta, você concorda com estes Termos e com a Política de Privacidade. A Konta oferece ferramentas de registro, importação, organização, relatório, simulação e assistência por inteligência artificial para finanças pessoais.</p></section>
-          <section><h2>2. O que a Konta não é</h2><p>A Konta não movimenta dinheiro, não acessa contas por Open Finance, não armazena senhas bancárias e não substitui orientação contábil, jurídica, tributária ou de investimentos. Cálculos, previsões e respostas da IA são estimativas baseadas nos dados fornecidos pelo usuário.</p></section>
+          <section><h2>1. Aceitação e finalidade</h2><p>Ao criar uma conta, você concorda com estes Termos e com a Política de Privacidade. A Desaperta oferece ferramentas de registro, importação, organização, relatório, simulação e assistência por inteligência artificial para finanças pessoais.</p></section>
+          <section><h2>2. O que a Desaperta não é</h2><p>A Desaperta não movimenta dinheiro, não acessa contas por Open Finance, não armazena senhas bancárias e não substitui orientação contábil, jurídica, tributária ou de investimentos. Cálculos, previsões e respostas da IA são estimativas baseadas nos dados fornecidos pelo usuário.</p></section>
           <section><h2>3. Conta e segurança</h2><p>Você deve fornecer informações corretas, proteger sua senha, manter acesso ao e-mail cadastrado e comunicar qualquer uso não autorizado. A conta é pessoal e não deve ser compartilhada. Podemos limitar sessões ou acessos quando houver risco de fraude ou abuso.</p></section>
-          <section><h2>4. Responsabilidade pelos dados</h2><p>Você é responsável por revisar lançamentos importados ou criados pelo chat, categorias, saldos, vencimentos e simulações antes de tomar decisões. A Konta pode identificar duplicidades, mas não garante que todo arquivo bancário será interpretado sem erros.</p></section>
+          <section><h2>4. Responsabilidade pelos dados</h2><p>Você é responsável por revisar lançamentos importados ou criados pelo chat, categorias, saldos, vencimentos e simulações antes de tomar decisões. A Desaperta pode identificar duplicidades, mas não garante que todo arquivo bancário será interpretado sem erros.</p></section>
           <section><h2>5. Uso permitido</h2><p>É proibido tentar acessar dados de terceiros, contornar controles de segurança, explorar falhas, sobrecarregar o serviço, usar automação abusiva ou inserir conteúdo ilegal. O acesso pode ser suspenso para proteger usuários e a infraestrutura.</p></section>
-          <section><h2>6. Inteligência artificial</h2><p>As respostas da Konta podem conter imprecisões. A IA não toma decisões nem executa transações bancárias. O usuário deve confirmar valores e consequências. O envio de contexto financeiro ao Gemini depende de consentimento revogável.</p></section>
+          <section><h2>6. Inteligência artificial</h2><p>As respostas da Desaperta podem conter imprecisões. A IA não toma decisões nem executa transações bancárias. O usuário deve confirmar valores e consequências. O envio de contexto financeiro ao Gemini depende de consentimento revogável.</p></section>
           <section><h2>7. Disponibilidade e preço</h2><p>O serviço está em acesso antecipado e atualmente não realiza cobranças. Recursos podem mudar, ficar temporariamente indisponíveis ou receber limites técnicos. Qualquer plano pago futuro será apresentado previamente e dependerá de contratação expressa.</p></section>
           <section><h2>8. Exclusão e encerramento</h2><p>Você pode limpar seus registros ou excluir a conta pelo perfil. O acesso poderá ser encerrado em caso de violação destes Termos, risco à segurança ou descontinuação do serviço, respeitados os direitos aplicáveis.</p></section>
-          <section><h2>9. Limitação e legislação</h2><p>Na extensão permitida pela lei, a Konta não responde por decisões financeiras tomadas exclusivamente com base em estimativas, falhas de arquivos fornecidos pelo usuário ou indisponibilidade de terceiros. Aplicam-se as leis brasileiras, inclusive o Código de Defesa do Consumidor e a Lei Geral de Proteção de Dados quando cabíveis.</p></section>
+          <section><h2>9. Limitação e legislação</h2><p>Na extensão permitida pela lei, a Desaperta não responde por decisões financeiras tomadas exclusivamente com base em estimativas, falhas de arquivos fornecidos pelo usuário ou indisponibilidade de terceiros. Aplicam-se as leis brasileiras, inclusive o Código de Defesa do Consumidor e a Lei Geral de Proteção de Dados quando cabíveis.</p></section>
         </>}
         <div className="legal-actions"><button onClick={()=>openLegalPage(privacy ? "terms" : "privacy")}>{privacy ? "Ler Termos de Uso" : "Ler Política de Privacidade"}</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div>
       </article>
@@ -1889,44 +1924,19 @@ export default function Dashboard() {
   }
 
   if (!authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
-    return <main className="landing-shell landing-premium">
-      <nav className="lp-nav">
-        <button className="lp-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Konta — início"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></button>
-        <div className="lp-links"><a href="#recursos">Recursos</a><a href="#como-funciona">Como funciona</a><a href="#seguranca">Segurança</a><a href="#planos">Planos</a></div>
-        <div className="lp-actions"><button className="lp-install-link" onClick={()=>setIosInstallGuide(true)} aria-label="Instalar a Konta no iPhone" title="Instalar no iPhone"><Download size={18}/></button><button className="lp-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="lp-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="lp-primary lp-nav-cta" onClick={()=>openPublicAuth("signup")}>Criar conta <ArrowUpRight size={16}/></button></div>
-      </nav>
-
-      {iosInstallGuide && <div className="modal-overlay ios-install-overlay" role="dialog" aria-modal="true" aria-labelledby="ios-install-title" onClick={()=>setIosInstallGuide(false)}><section className="connect-modal ios-install-card" onClick={event=>event.stopPropagation()}><button className="modal-close" type="button" onClick={()=>setIosInstallGuide(false)} aria-label="Fechar"><X size={18}/></button><div className="ios-install-icon"><img src="/konta-icon.png" alt=""/></div><span className="lp-kicker"><i/> APP PARA IPHONE</span><h2 id="ios-install-title">Instale a Konta sem pagar nada</h2><p className="modal-copy">Abra este link no <b>Safari</b>. Depois, conclua em três passos:</p><ol className="ios-install-steps"><li><span>1</span><p>Toque no botão <b>Compartilhar</b> do Safari.</p></li><li><span>2</span><p>Escolha <b>Adicionar à Tela de Início</b>.</p></li><li><span>3</span><p>Ative <b>Abrir como App da Web</b> e toque em <b>Adicionar</b>.</p></li></ol><p className="ios-install-note"><ShieldCheck size={16}/> O login e seus dados continuam sincronizados com a mesma conta.</p><button className="auth-submit" type="button" onClick={()=>setIosInstallGuide(false)}>Entendi, vou instalar</button></section></div>}
-
-      <section className="lp-hero">
-        <div className="lp-hero-copy"><span className="lp-kicker"><i/> CONTROLE FINANCEIRO, SEM RUÍDO</span><h1>Dinheiro organizado.<br/><em>Decisões mais leves.</em></h1><p>Registre, importe e entenda sua vida financeira em um só lugar. A Konta transforma seus próprios dados em uma visão clara do presente e do que vem depois.</p><div className="lp-cta"><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button><button className="lp-secondary" onClick={()=>document.querySelector("#recursos")?.scrollIntoView({behavior:"smooth"})}>Conhecer a Konta <ChevronDown size={17}/></button></div><div className="lp-trust"><span><ShieldCheck size={16}/> Acesso com MFA</span><span><LockKeyhole size={16}/> Dados isolados por usuário</span><span><EyeOff size={16}/> Sem senha bancária</span></div></div>
-        <div className="lp-demo" aria-label="Exemplo ilustrativo do painel da Konta"><div className="lp-demo-top"><div className="lp-demo-brand"><img src="/konta-mark.png" alt=""/><b>konta</b></div><span>Exemplo ilustrativo</span><div className="lp-demo-avatar">EL</div></div><div className="lp-demo-body"><div className="lp-demo-heading"><span><small>VISÃO DO MÊS</small><b>Olá, Eduardo</b></span><button><Bell size={16}/></button></div><article className="lp-balance-card"><small>SALDO ATUAL CADASTRADO</small><strong>R$ 4.280,40</strong><span><TrendingUp size={14}/> R$ 1.120 livres após compromissos</span><div className="lp-bars"><i/><i/><i/><i/><i/><i/><i/></div><div className="lp-months"><span>FEV</span><span>MAR</span><span>ABR</span><span>MAI</span><span>JUN</span><span>JUL</span><span>AGO</span></div></article><div className="lp-demo-grid"><article className="lp-activity"><div><small>MOVIMENTAÇÕES</small><b>Recentes</b></div><ul><li><span className="lp-income"><ArrowDownLeft size={15}/></span><p><b>Salário</b><small>Recebimento</small></p><strong>+ R$ 3.200</strong></li><li><span><CreditCard size={15}/></span><p><b>Mercado</b><small>Alimentação</small></p><strong>− R$ 184,90</strong></li><li><span><CalendarRange size={15}/></span><p><b>Internet</b><small>Assinatura mensal</small></p><strong>− R$ 99,90</strong></li></ul></article><article className="lp-chat"><div className="lp-chat-title"><span><img src="/konta-mark.png" alt=""/></span><p><b>Konta</b><small>Assistente financeira</small></p></div><div className="lp-question">E se eu gastar R$ 600 agora?</div><div className="lp-answer">Depois da compra e dos compromissos, seu saldo projetado seria <b>R$ 520,40.</b></div><small>Baseado nos dados cadastrados</small></article></div></div></div>
-      </section>
-
-      <section className="lp-capability"><span>UMA ROTINA FINANCEIRA COMPLETA</span><div><b>Entradas e saídas</b><i/><b>Parcelas</b><i/><b>Assinaturas</b><i/><b>Metas</b><i/><b>IA com consentimento</b></div></section>
-
-      <section className="lp-section" id="recursos"><header className="lp-section-head"><div><span className="lp-kicker"><i/> FEITA PARA A VIDA REAL</span><h2>Do extrato à decisão,<br/>sem perder o contexto.</h2></div><p>Não é só um lugar para anotar gastos. É uma estrutura para entender o mês, corrigir registros e planejar antes de comprar.</p></header><div className="lp-bento"><article className="lp-bento-wide"><span className="lp-number">01</span><div className="lp-icon"><LayoutGrid size={23}/></div><h3>Veja o mês inteiro</h3><p>Saldo atual, entradas, saídas e compromissos futuros reunidos em uma leitura direta.</p><div className="lp-mini-report"><span><i className="food"/>Alimentação <b>38%</b></span><span><i className="bills"/>Contas <b>31%</b></span><span><i className="other"/>Outros <b>31%</b></span></div></article><article className="lp-bento-chat"><span className="lp-number">02</span><div className="lp-icon"><MessageCircle size={23}/></div><h3>Pergunte antes de gastar</h3><p>Simule compras à vista ou parceladas considerando saldo e despesas mensais cadastradas.</p><div className="lp-dialog"><span>Quanto sobra se eu parcelar em 4x?</span><b>A Konta calcula o impacto mês a mês.</b></div></article><article><span className="lp-number">03</span><div className="lp-icon"><FileUp size={23}/></div><h3>Importe sem bagunçar</h3><p>Arquivos OFX e CSV são organizados por conta, com detecção de possíveis duplicidades e transferências internas.</p></article><article><span className="lp-number">04</span><div className="lp-icon"><Target size={23}/></div><h3>Metas que acompanham você</h3><p>Crie objetivos, atualize o progresso e entenda quanto precisa guardar para chegar lá.</p></article></div></section>
-
-      <section className="lp-process" id="como-funciona"><div className="lp-process-copy"><span className="lp-kicker"><i/> COMO FUNCIONA</span><h2>Você registra.<br/>A Konta conecta os pontos.</h2><p>Controle manual quando quiser, importação quando precisar e inteligência para transformar registros em próximos passos.</p></div><ol><li><span>01</span><div><b>Traga sua realidade</b><p>Cadastre renda e gastos ou importe extratos bancários em OFX e CSV.</p></div></li><li><span>02</span><div><b>Revise e organize</b><p>Edite, exclua, desfaça ações e mantenha contas e categorias consistentes.</p></div></li><li><span>03</span><div><b>Decida com contexto</b><p>Consulte relatórios, acompanhe compromissos e simule cenários no chat.</p></div></li></ol></section>
-
-      <section className="lp-security" id="seguranca"><div className="lp-security-copy"><span className="lp-kicker lp-kicker-light"><i/> SEGURANÇA SEM LETRAS MIÚDAS</span><h2>Proteção real.<br/>Promessas honestas.</h2><p>A Konta protege a comunicação e separa os dados de cada conta. Não prometemos criptografia ponta a ponta ou proteção que o produto ainda não implementa.</p><button className="lp-security-link" onClick={()=>openPublicAuth("signup")}>Criar uma conta protegida <ArrowUpRight size={17}/></button></div><div className="lp-security-grid"><article><ShieldCheck size={22}/><b>HTTPS/TLS</b><p>Protege os dados durante a comunicação com o serviço.</p></article><article><Fingerprint size={22}/><b>MFA por aplicativo</b><p>Uma segunda etapa de acesso usando código TOTP.</p></article><article><LockKeyhole size={22}/><b>Isolamento por usuário</b><p>Políticas de banco restringem cada registro ao seu dono.</p></article><article><Trash2 size={22}/><b>Controle dos dados</b><p>Opções para limpar informações ou excluir a conta.</p></article></div></section>
-
-      <section className="lp-plan" id="planos"><div><span className="lp-kicker"><i/> ACESSO ANTECIPADO</span><h2>Use agora. Decidiremos os planos com transparência.</h2><p>A Konta ainda não realiza cobranças. Se uma assinatura for criada no futuro, preço e benefícios serão apresentados antes de qualquer contratação.</p></div><aside><span>DISPONÍVEL HOJE</span><h3>Conta pessoal</h3><strong>R$ 0 <small>neste momento</small></strong><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação OFX e CSV</li><li><CheckCircle2 size={16}/> Chat com IA mediante consentimento</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button className="lp-primary" onClick={()=>openPublicAuth("signup")}>Criar minha conta <ArrowUpRight size={18}/></button><small>Sem cartão. Nenhuma cobrança ativa.</small></aside></section>
-      <section className="lp-final"><div className="lp-brand lp-brand-light"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><h2>Seu próximo mês começa<br/>com uma visão mais clara.</h2><p>Comece com o que você já sabe. Organize o restante no seu ritmo.</p><button onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ArrowUpRight size={18}/></button></section>
-      <footer className="lp-footer"><div className="lp-brand"><span><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openLegalPage("privacy")}>Privacidade</button><button onClick={()=>openLegalPage("terms")}>Termos</button><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
-    </main>;
+    return <><Suspense fallback={<main className="konta-presentation-loading" aria-busy="true">Preparando sua Desaperta…</main>}><KontaPresentation theme={theme} onTheme={()=>setTheme(theme === "dark" ? "light" : "dark")} onAuth={openPublicAuth} onLegal={openLegalPage} onInstall={()=>setIosInstallGuide(true)} vistallUrl={VISTALL_URL}/></Suspense>{iosInstallGuide && <div className="modal-overlay ios-install-overlay" role="dialog" aria-modal="true" aria-labelledby="ios-install-title" onClick={()=>setIosInstallGuide(false)}><section className="connect-modal ios-install-card" onClick={event=>event.stopPropagation()}><button className="modal-close" type="button" onClick={()=>setIosInstallGuide(false)} aria-label="Fechar"><X size={18}/></button><div className="ios-install-icon"><img src="/desaperta-icon.png" alt=""/></div><span className="lp-kicker"><i/> APP PARA IPHONE</span><h2 id="ios-install-title">Instale a Desaperta sem pagar nada</h2><p className="modal-copy">Abra este link no <b>Safari</b>. Depois, conclua em três passos:</p><ol className="ios-install-steps"><li><span>1</span><p>Toque no botão <b>Compartilhar</b> do Safari.</p></li><li><span>2</span><p>Escolha <b>Adicionar à Tela de Início</b>.</p></li><li><span>3</span><p>Ative <b>Abrir como App da Web</b> e toque em <b>Adicionar</b>.</p></li></ol><p className="ios-install-note"><ShieldCheck size={16}/> O login e seus dados continuam sincronizados com a mesma conta.</p><button className="auth-submit" type="button" onClick={()=>setIosInstallGuide(false)}>Entendi, vou instalar</button></section></div>}</>;
   }
 
   if (false && !authenticated && !Capacitor.isNativePlatform() && publicView === "landing") {
     const landingFeatures = [
-      { icon: MessageCircle, title: "Converse com a Konta", text: "Pergunte quanto gastou, simule uma compra ou registre uma movimentação usando linguagem natural." },
+      { icon: MessageCircle, title: "Converse com a Desaperta", text: "Pergunte quanto gastou, simule uma compra ou registre uma movimentação usando linguagem natural." },
       { icon: FileUp, title: "Importe seus extratos", text: "Organize arquivos OFX e CSV por banco e conta, com proteção contra lançamentos duplicados." },
       { icon: CalendarRange, title: "Antecipe compromissos", text: "Acompanhe parcelas, assinaturas, vencimentos e o impacto deles nos próximos meses." },
       { icon: Target, title: "Transforme planos em metas", text: "Defina objetivos financeiros e acompanhe o progresso com base no que você realmente registra." }
     ];
     return <main className="landing-shell">
       <nav className="landing-nav">
-        <button className="landing-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Konta — início"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></button>
+        <button className="landing-brand" onClick={()=>window.scrollTo({top:0,behavior:"smooth"})} aria-label="Desaperta — início"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><b>desaperta</b></button>
         <div className="landing-links"><a href="#recursos">Recursos</a><a href="#como-funciona">Como funciona</a><a href="#seguranca">Segurança</a><a href="#futuro">Planos</a></div>
         <div className="landing-actions"><button className="landing-theme" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={18}/> : <Moon size={18}/>}</button><button className="landing-login" onClick={()=>openPublicAuth("login")}>Entrar</button><button className="landing-signup" onClick={()=>openPublicAuth("signup")}>Criar conta</button></div>
       </nav>
@@ -1935,15 +1945,15 @@ export default function Dashboard() {
         <div className="landing-hero-copy">
           <span className="landing-pill"><Sparkles size={15}/> Finanças pessoais com clareza e IA</span>
           <h1>Seu dinheiro faz mais sentido quando tudo se conecta.</h1>
-          <p>A Konta reúne o que você registra, organiza sua rotina financeira e transforma números em respostas simples para ajudar nas decisões do dia a dia.</p>
+          <p>A Desaperta reúne o que você registra, organiza sua rotina financeira e transforma números em respostas simples para ajudar nas decisões do dia a dia.</p>
           <div className="landing-cta"><button onClick={()=>openPublicAuth("signup")}>Começar gratuitamente <ChevronRight size={18}/></button><button onClick={()=>openPublicAuth("login")}>Já tenho uma conta</button></div>
           <div className="landing-assurances"><span><ShieldCheck size={15}/> Dados separados por usuário</span><span><LockKeyhole size={15}/> Nenhuma senha bancária armazenada</span></div>
         </div>
-        <div className="landing-product" aria-label="Apresentação das funções da Konta">
+        <div className="landing-product" aria-label="Apresentação das funções da Desaperta">
           <div className="product-window-head"><span/><span/><span/><b>Visão financeira organizada</b></div>
           <div className="product-window-body">
             <article className="product-balance"><small>ENTENDA O AGORA</small><h2>Entradas, saídas e compromissos</h2><p>Uma visão clara do que aconteceu e do que ainda vem pela frente.</p><div><span>Recebimentos</span><i/><span>Gastos</span><i className="expense"/><span>Planejado</span><i className="planned"/></div></article>
-            <article className="product-ai"><div><img src="/konta-mark.png" alt=""/></div><span><small>KONTA IA</small><b>“E se eu parcelar esta compra?”</b><p>Simulações usam seu saldo cadastrado e seus compromissos mensais.</p></span></article>
+            <article className="product-ai"><div><img src="/desaperta-mark.svg" alt=""/></div><span><small>DESAPERTA IA</small><b>“E se eu parcelar esta compra?”</b><p>Simulações usam seu saldo cadastrado e seus compromissos mensais.</p></span></article>
             <div className="product-mini-grid"><article><Wallet size={19}/><b>Contas organizadas</b><small>Banco e conta identificados</small></article><article><CalendarRange size={19}/><b>Próximos meses</b><small>Parcelas e assinaturas</small></article></div>
           </div>
         </div>
@@ -1957,8 +1967,8 @@ export default function Dashboard() {
       </section>
 
       <section className="landing-how" id="como-funciona">
-        <div><p>DO REGISTRO À DECISÃO</p><h2>Uma rotina simples para enxergar melhor.</h2><span>Você mantém o controle. A Konta organiza e explica.</span></div>
-        <ol><li><span>1</span><div><b>Cadastre ou importe</b><p>Adicione recebimentos, gastos, contas e extratos bancários.</p></div></li><li><span>2</span><div><b>A Konta organiza</b><p>Categorias, transferências internas, parcelas e recorrências ficam conectadas.</p></div></li><li><span>3</span><div><b>Pergunte e planeje</b><p>Consulte seus dados e simule decisões antes de comprometer seu orçamento.</p></div></li></ol>
+        <div><p>DO REGISTRO À DECISÃO</p><h2>Uma rotina simples para enxergar melhor.</h2><span>Você mantém o controle. A Desaperta organiza e explica.</span></div>
+        <ol><li><span>1</span><div><b>Cadastre ou importe</b><p>Adicione recebimentos, gastos, contas e extratos bancários.</p></div></li><li><span>2</span><div><b>A Desaperta organiza</b><p>Categorias, transferências internas, parcelas e recorrências ficam conectadas.</p></div></li><li><span>3</span><div><b>Pergunte e planeje</b><p>Consulte seus dados e simule decisões antes de comprometer seu orçamento.</p></div></li></ol>
       </section>
 
       <section className="landing-security" id="seguranca">
@@ -1966,11 +1976,11 @@ export default function Dashboard() {
       </section>
 
       <section className="landing-future" id="futuro">
-        <div><span>ACESSO ANTECIPADO</span><h2>Comece agora. A assinatura vem depois, com calma e transparência.</h2><p>A Konta ainda não realiza cobranças. Estamos preparando a base para futuros planos e benefícios, que serão definidos e apresentados antes de qualquer assinatura.</p></div><aside><small>DISPONÍVEL AGORA</small><h3>Conta pessoal Konta</h3><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação de extratos</li><li><CheckCircle2 size={16}/> Chat com IA</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button onClick={()=>openPublicAuth("signup")}>Criar minha conta <ChevronRight size={17}/></button><p>Nenhuma cobrança ativa neste momento.</p></aside>
+        <div><span>ACESSO ANTECIPADO</span><h2>Comece agora. A assinatura vem depois, com calma e transparência.</h2><p>A Desaperta ainda não realiza cobranças. Estamos preparando a base para futuros planos e benefícios, que serão definidos e apresentados antes de qualquer assinatura.</p></div><aside><small>DISPONÍVEL AGORA</small><h3>Conta pessoal Desaperta</h3><ul><li><CheckCircle2 size={16}/> Dashboard e relatórios</li><li><CheckCircle2 size={16}/> Importação de extratos</li><li><CheckCircle2 size={16}/> Chat com IA</li><li><CheckCircle2 size={16}/> Metas, parcelas e assinaturas</li></ul><button onClick={()=>openPublicAuth("signup")}>Criar minha conta <ChevronRight size={17}/></button><p>Nenhuma cobrança ativa neste momento.</p></aside>
       </section>
 
-      <section className="landing-final"><img src="/konta-mark.png" alt=""/><p>COMECE PELO QUE VOCÊ JÁ SABE</p><h2>Clareza financeira começa com o primeiro registro.</h2><button onClick={()=>openPublicAuth("signup")}>Experimentar a Konta <ChevronRight size={18}/></button></section>
-      <footer className="landing-footer"><div className="landing-brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
+      <section className="landing-final"><img src="/desaperta-mark.svg" alt=""/><p>COMECE PELO QUE VOCÊ JÁ SABE</p><h2>Clareza financeira começa com o primeiro registro.</h2><button onClick={()=>openPublicAuth("signup")}>Experimentar a Desaperta <ChevronRight size={18}/></button></section>
+      <footer className="landing-footer"><div className="landing-brand"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><b>desaperta</b></div><p>Organização financeira pessoal com inteligência e privacidade.</p><div><button onClick={()=>openPublicAuth("login")}>Entrar</button><button onClick={()=>openPublicAuth("signup")}>Criar conta</button></div></footer>
     </main>;
   }
 
@@ -1979,8 +1989,8 @@ export default function Dashboard() {
       <main className="auth-shell">
         <section className="auth-brand">
           <div className="auth-brand-inner">
-            <div className="brand auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
-            <span className="auth-kicker"><ShieldCheck size={16}/> Segurança desde o primeiro acesso</span>
+            <div className="brand auth-logo"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div>
+            <a className="auth-vistall" href={VISTALL_URL} target="_blank" rel="noopener noreferrer">Um produto Vistall <ArrowUpRight size={14}/></a><span className="auth-kicker"><ShieldCheck size={16}/> Segurança desde o primeiro acesso</span>
             <h1>Seu dinheiro.<br/>Sob seu controle.</h1>
             <p>Renda, benefícios e inteligência artificial para organizar sua vida financeira com privacidade.</p>
             <div className="security-points">
@@ -1993,23 +2003,24 @@ export default function Dashboard() {
         <section className="auth-form-wrap">
           <form className="auth-form" onSubmit={authenticate}>
             {!Capacitor.isNativePlatform() && <button type="button" className="back-to-landing" onClick={()=>setPublicView("landing")}>← Voltar para apresentação</button>}
-            <div className="mobile-auth-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div>
+            <div className="mobile-auth-logo"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><b>desaperta</b></div>
             <p className="eyebrow">{authMode === "login" ? "BOAS-VINDAS DE VOLTA" : authMode === "recovery" ? "RECUPERE SEU ACESSO" : "COMECE AGORA"}</p>
             <h2>{authMode === "login" ? "Entre na sua conta" : authMode === "recovery" ? "Esqueceu sua senha?" : "Crie sua conta"}</h2>
             <p className="auth-subtitle">{authMode === "login" ? "Acesse sua vida financeira em um só lugar." : authMode === "recovery" ? "Enviaremos um link seguro para o seu e-mail." : "Leva menos de dois minutos."}</p>
-            <label>E-mail</label>
-            <div className="field"><Mail size={18}/><input type="email" value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
+            <label htmlFor="auth-email">E-mail</label>
+            <div className="field"><Mail size={18}/><input id="auth-email" type="email" inputMode="email" autoCapitalize="none" spellCheck={false} required value={email} onChange={e=>setEmail(e.target.value)} placeholder="voce@email.com" autoComplete="email"/></div>
             {authMode !== "recovery" && <>
-              <div className="password-row"><label>Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
-              <div className="field"><LockKeyhole size={18}/><input type="password" value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/></div>
+              <div className="password-row"><label htmlFor="auth-password">Senha</label>{authMode === "login" && <button type="button" onClick={()=>{setAuthMode("recovery");setAuthError("")}}>Esqueci minha senha</button>}</div>
+              <div className="field"><LockKeyhole size={18}/><input id="auth-password" type={passwordVisible ? "text" : "password"} required value={password} onChange={e=>setPassword(e.target.value)} placeholder={authMode === "signup" ? "Mínimo de 6 caracteres" : "Sua senha"} autoComplete={authMode === "login" ? "current-password" : "new-password"}/><button className="password-visibility" type="button" aria-label={passwordVisible ? "Ocultar senha" : "Mostrar senha"} aria-pressed={passwordVisible} onClick={()=>setPasswordVisible(!passwordVisible)}>{passwordVisible ? <EyeOff size={18}/> : <Eye size={18}/>}</button></div>
             </>}
-            {authError && <div className="auth-error">{authError}</div>}
-            {authMessage && <div className="auth-message">{authMessage}</div>}
+            {authError && <div className="auth-error" role="alert">{authError}</div>}
+            {authMessage && <div className="auth-message" role="status">{authMessage}</div>}
+            {authMode === "signup" && authMessage && <button type="button" className="auth-recover-link" onClick={()=>{setAuthMode("recovery");setAuthError("");setAuthMessage("");}}>Recuperar acesso de uma conta existente</button>}
             {authMode === "signup" && <label className="legal-consent"><input type="checkbox" checked={legalAccepted} onChange={event=>setLegalAccepted(event.target.checked)}/><span>Li e aceito os <button type="button" onClick={()=>openLegalPage("terms")}>Termos de Uso</button> e a <button type="button" onClick={()=>openLegalPage("privacy")}>Política de Privacidade</button>.</span></label>}
             <button className="auth-submit" type="submit" disabled={authLoading}>{authLoading ? "Validando..." : authMode === "login" ? "Entrar com segurança" : authMode === "recovery" ? "Enviar link de recuperação" : "Criar conta segura"}</button>
             <div className="auth-divider"><span>ou</span></div>
-            <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("")}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
-            <small className="privacy-note"><ShieldCheck size={13}/> O acesso só é liberado após uma sessão válida do Supabase Auth.</small>
+            <p className="switch-auth">{authMode === "login" ? "Ainda não tem uma conta?" : "Já possui uma conta?"} <button type="button" onClick={()=>{setAuthMode(authMode === "login" ? "signup" : "login");setAuthError("");setAuthMessage("");}}>{authMode === "login" ? "Criar conta" : "Entrar"}</button></p>
+            <small className="privacy-note"><ShieldCheck size={13}/> Entre para acessar seus registros pessoais.</small>
           </form>
         </section>
       </main>
@@ -2017,26 +2028,26 @@ export default function Dashboard() {
   }
 
   if (authenticated && !profileLoaded) {
-    return <main className="profile-loading"><div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div><span className="loading-spinner"/><p>Carregando seu perfil protegido...</p><button onClick={logout}>Sair da conta</button></main>;
+    return <main className="profile-loading"><div className="brand"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div><span className="loading-spinner"/><p>Carregando seu perfil protegido...</p><button onClick={logout}>Sair da conta</button></main>;
   }
 
   if (!onboarded) {
     const features = [
-      { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Converse naturalmente com a Konta. Ela transforma suas perguntas em respostas claras, números e próximos passos." },
-      { icon: Landmark, color: "blue", title: "Sua rotina financeira organizada", text: "Cadastre sua renda, benefícios, contas e extratos. A Konta organiza tudo para você entender quanto entra, quanto sai e quanto pode guardar." },
+      { icon: MessageCircle, color: "green", title: "Seu dinheiro fala a sua língua", text: "Converse naturalmente com a Desaperta. Ela transforma suas perguntas em respostas claras, números e próximos passos." },
+      { icon: Landmark, color: "blue", title: "Sua rotina financeira organizada", text: "Cadastre sua renda, benefícios, contas e extratos. A Desaperta organiza tudo para você entender quanto entra, quanto sai e quanto pode guardar." },
       { icon: CalendarRange, color: "orange", title: "Menos surpresas no fim do mês", text: "Antecipe compromissos, reconheça gastos recorrentes e identifique movimentações incomuns antes que elas atrapalhem seus planos." },
-      { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Konta calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
+      { icon: Target, color: "purple", title: "Planos que viram progresso", text: "Conte onde você quer chegar. A Desaperta calcula o caminho, acompanha cada avanço e ajuda a ajustar o ritmo quando a vida mudar." }
     ];
     return (
       <main className="onboarding">
         <header className="onboarding-header">
-          <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><b>konta</b></div>
+          <div className="mobile-auth-logo onboarding-logo"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><b>desaperta</b></div>
           <div className="onboarding-header-actions"><span><ShieldCheck size={15}/> Seus dados continuam sob seu controle</span><button onClick={logout}><LockKeyhole size={15}/> Sair da conta</button></div>
         </header>
         <section className="onboarding-hero">
           <p className="eyebrow">CLAREZA PARA ESCOLHER MELHOR</p>
           <h1>Enxergue seu presente.<br/>Construa o que vem depois.</h1>
-          <p className="onboarding-subtitle">A Konta reúne os dados que você cadastrar e transforma registros reais em decisões práticas pelo chat do aplicativo.</p>
+          <p className="onboarding-subtitle">A Desaperta reúne os dados que você cadastrar e transforma registros reais em decisões práticas pelo chat do aplicativo.</p>
         </section>
         <section className="feature-grid">
           {features.map(({icon: Icon, color, title, text}, index) => (
@@ -2278,23 +2289,24 @@ export default function Dashboard() {
   return (
     <main className="app-shell">
       <aside className="sidebar">
-        <div className="brand"><span className="brand-mark"><img src="/konta-mark.png" alt=""/></span><span>konta</span></div>
+        <div className="brand"><span className="brand-mark"><img src="/desaperta-mark.svg" alt=""/></span><span>desaperta</span></div>
         <nav>
           {[
-            ["Início", "Início", Home], ["Transações", "Movimentações", CreditCard],
+            ["Início", "Início", Home], ["Transações", "Movimentos", CreditCard],
             ["Caixinha", "Caixinha", PiggyBank], ["Planejamento", "Planejar", Target]
           ].map(([target, label, Icon]) => (
-            <button key={target} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
+            <button key={target} aria-current={active === target ? "page" : undefined} aria-label={label} className={active === target ? "nav-item active" : "nav-item"} onClick={() => setActive(target)}>
               <Icon size={19}/><span>{label}</span>
             </button>
           ))}
           <button className={active === "Mais" || secondarySections.includes(active) ? "nav-item active" : "nav-item"} onClick={()=>setActive("Mais")}><MoreHorizontal size={19}/><span>Mais</span></button>
         </nav>
         <div className="sidebar-spacer"/>
+        <a className="vistall-sidebar-link" href={VISTALL_URL} target="_blank" rel="noopener noreferrer"><span>Um produto Vistall</span><ArrowUpRight size={16}/></a>
         <div className="ai-card">
           <div className="ai-icon"><Sparkles size={18}/></div>
-          <b>Konta</b>
-          <p>Sua parceira financeira: clara, atenta e sem julgamentos.</p>
+          <b>Desaperta</b>
+          <p>Ajuda para registrar gastos e entender seu mês, sem julgamentos.</p>
           <button onClick={() => setChat(true)}>Conversar agora <ChevronRight size={15}/></button>
         </div>
         <div className="profile">
@@ -2306,25 +2318,25 @@ export default function Dashboard() {
 
       <section className="content">
         <header>
-          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
+          <div><p className="eyebrow">{active === "Início" ? "VISÃO GERAL" : active.toUpperCase()}</p><h1 tabIndex={-1}>{active === "Início" ? <>Olá, {displayName}! <span>👋</span></> : active}</h1><p className="subtitle">{active === "Início" ? "Aqui estão somente os dados registrados na sua conta." : "Dados protegidos e atualizados na sua conta."}</p></div>
           <div className="header-actions">
             <button className="icon-btn theme-toggle" onClick={()=>setTheme(theme === "dark" ? "light" : "dark")} aria-label={theme === "dark" ? "Ativar modo claro" : "Ativar modo noturno"}>{theme === "dark" ? <Sun size={19}/> : <Moon size={19}/>}</button>
             <button className="icon-btn mobile-settings" onClick={()=>setActive("Configurações")} aria-label="Abrir configurações"><Settings size={19}/></button>
             <button className="icon-btn" onClick={()=>setActive("Transações")} aria-label="Buscar transações"><Search size={19}/></button>
             <button className="icon-btn notification" onClick={()=>setNotificationCenter(true)} aria-label="Abrir avisos"><Bell size={19}/>{financialAlerts.length > 0 && <i/>}</button>
-            <button className="connect" onClick={() => openTransactionWorkspace("entry", "expense")}><Plus size={18}/> Novo lançamento</button>
+            <button className="connect" aria-label="Registrar novo gasto" onClick={() => openTransactionWorkspace("entry", "expense")}><Plus size={18}/> Novo lançamento</button>
           </div>
         </header>
 
-        {notice && <div className="app-notice"><CheckCircle2 size={17}/><span>{notice}</span><button onClick={()=>setNotice("")}><X size={15}/></button></div>}
+        {notice && <div className="app-notice" role="status"><CheckCircle2 size={17}/><span>{notice}</span><button aria-label="Fechar aviso" onClick={()=>setNotice("")}><X size={15}/></button></div>}
         {active === "Início" ? <>
-        <div className="security-strip"><ShieldCheck size={15}/><span>Ambiente protegido · acesso individual</span><b>Seus dados sob controle</b></div>
+        <div className="security-strip"><ShieldCheck size={15}/><span>Seu controle de gastos pessoal</span><b>Sem movimentação bancária</b></div>
         <section className="home-quick-actions" aria-label="Ações rápidas">
           <button onClick={()=>openTransactionWorkspace("entry","expense")}><span className="expense"><ArrowUpRight size={19}/></span><b>Registrar gasto</b><small>Dinheiro que saiu</small></button>
           <button onClick={()=>openTransactionWorkspace("entry","income")}><span className="income"><ArrowDownLeft size={19}/></span><b>Registrar entrada</b><small>Dinheiro que entrou</small></button>
           <button onClick={()=>openTransactionWorkspace("transfer")}><span><ArrowUpRight size={19}/></span><b>Registrar transferência</b><small>Somente para controle</small></button>
           <button onClick={()=>openTransactionWorkspace("import")}><span><FileUp size={19}/></span><b>Importar extrato</b><small>OFX ou CSV</small></button>
-          <button onClick={()=>setChat(true)}><span><MessageCircle size={19}/></span><b>Falar com a Konta</b><small>Registre ou pergunte</small></button>
+          <button onClick={()=>setChat(true)}><span><MessageCircle size={19}/></span><b>Falar com a Desaperta</b><small>Registre ou pergunte</small></button>
         </section>
         <div className="balance-card">
           <div>
@@ -2383,7 +2395,7 @@ export default function Dashboard() {
 
         {insightVisible && <div className="insight">
           <div className="insight-icon"><Bot size={22}/></div>
-          <div><span>KONTA IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
+          <div><span>DESAPERTA IA</span><b>{monthEntries.length ? "Seu resumo está pronto para análise." : "Ainda não há movimentações suficientes para gerar um insight."}</b><p>{monthEntries.length ? `Neste mês foram registradas ${monthEntries.length} movimentações reais.` : "Registre uma despesa pelo chat ou importe um extrato para começar."}</p></div>
           <button onClick={() => setChat(true)}>Ver sugestão <ChevronRight size={16}/></button>
           <button className="close-insight" onClick={()=>setInsightVisible(false)} aria-label="Fechar resumo"><X size={17}/></button>
         </div>}
@@ -2417,7 +2429,7 @@ export default function Dashboard() {
             </div>
           </>}
           {active === "Caixinha" && <div className="savings-page">
-            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Controle separadamente a reserva que você registrou. A Konta não guarda nem movimenta esse dinheiro.</p></div><div className="toolbar-actions"><span className="result-count">{savingsTransactions.length} movimentações</span>{savingsAccounts.length > 1 && <select className="savings-selector" value={savingsAccount?.id || ""} onChange={(event)=>setSelectedSavingsId(event.target.value)}>{savingsAccounts.map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select>}</div></div>
+            <div className="section-toolbar"><div><h2>Minha Caixinha</h2><p>Controle separadamente a reserva que você registrou. A Desaperta não guarda nem movimenta esse dinheiro.</p></div><div className="toolbar-actions"><span className="result-count">{savingsTransactions.length} movimentações</span>{savingsAccounts.length > 1 && <select className="savings-selector" value={savingsAccount?.id || ""} onChange={(event)=>setSelectedSavingsId(event.target.value)}>{savingsAccounts.map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select>}</div></div>
             {!savingsAccount ? <div className="empty-feature"><PiggyBank size={38}/><h2>Crie sua Caixinha</h2><p>Cadastre uma conta do tipo Poupança ou Investimento para acompanhar o dinheiro guardado neste menu.</p><button className="section-action" onClick={()=>setActive("Contas")}><Plus size={16}/>Adicionar em Contas</button></div> : <>
               <div className="savings-hero">
                 <div><span><PiggyBank size={25}/></span><small>{savingsAccount.account_label.toUpperCase()}</small><strong>{displayMoney(selectedSavingsBalance)}</strong><p>Fora do saldo disponível · {savingsAccount.institution_name}</p></div>
@@ -2429,8 +2441,8 @@ export default function Dashboard() {
               </div>
               <form className="panel savings-action-panel" onSubmit={createSavingsTransfer}>
                 <div className="panel-head"><div><h3>Movimentar no controle</h3><p>Transferência interna: não conta como receita nem despesa.</p></div><PiggyBank size={20}/></div>
-                <div className="savings-action-tabs"><button type="button" className={savingsAction === "contribution" ? "active" : ""} onClick={()=>setSavingsAction("contribution")}><ArrowDownLeft size={16}/>Fazer aporte</button><button type="button" className={savingsAction === "withdrawal" ? "active" : ""} onClick={()=>setSavingsAction("withdrawal")}><ArrowUpRight size={16}/>Registrar retirada</button></div>
-                <div className="savings-action-fields"><label>{savingsAction === "contribution" ? "Sai da conta" : "Entra na conta"}<select value={savingsTransfer.accountId} onChange={(event)=>setSavingsTransfer({...savingsTransfer,accountId:event.target.value})}><option value="">Selecione</option>{dailyAccounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label><label>Valor<input inputMode="decimal" value={savingsTransfer.amount} onChange={(event)=>setSavingsTransfer({...savingsTransfer,amount:event.target.value})} placeholder="0,00"/></label><label>Data<input type="date" value={savingsTransfer.date} onChange={(event)=>setSavingsTransfer({...savingsTransfer,date:event.target.value})}/></label><button className="auth-submit" disabled={savingsTransferSaving || !dailyAccounts.some((account)=>account.account_type !== "credit")}>{savingsTransferSaving ? "Salvando…" : savingsAction === "contribution" ? "Confirmar aporte" : "Confirmar retirada"}</button></div>
+                <div className="savings-action-tabs"><button type="button" className={savingsAction === "contribution" ? "active" : ""} onClick={()=>setSavingsAction("contribution")}><ArrowDownLeft size={16}/>Registrar aporte</button><button type="button" className={savingsAction === "withdrawal" ? "active" : ""} onClick={()=>setSavingsAction("withdrawal")}><ArrowUpRight size={16}/>Registrar retirada</button></div>
+                <div className="savings-action-fields"><label>{savingsAction === "contribution" ? "Sai da conta" : "Entra na conta"}<select value={savingsTransfer.accountId} onChange={(event)=>setSavingsTransfer({...savingsTransfer,accountId:event.target.value})}><option value="">Selecione</option>{dailyAccounts.filter((account)=>account.account_type !== "credit").map((account)=><option value={account.id} key={account.id}>{account.account_label}</option>)}</select></label><label>Valor<input inputMode="decimal" value={savingsTransfer.amount} onChange={(event)=>setSavingsTransfer({...savingsTransfer,amount:event.target.value})} placeholder="0,00"/></label><label>Data<input type="date" value={savingsTransfer.date} onChange={(event)=>setSavingsTransfer({...savingsTransfer,date:event.target.value})}/></label><button className="auth-submit" disabled={savingsTransferSaving || !dailyAccounts.some((account)=>account.account_type !== "credit")}>{savingsTransferSaving ? "Salvando…" : savingsAction === "contribution" ? "Registrar aporte no controle" : "Registrar retirada no controle"}</button></div>
               </form>
               <section className="panel savings-history">
                 <div className="panel-head"><div><h3>Histórico da Caixinha</h3><p>Entradas e retiradas recentes desta reserva.</p></div><History size={20}/></div>
@@ -2489,9 +2501,9 @@ export default function Dashboard() {
               {liveData.rules.length > 0 && <button type="button" className="organize-imports" disabled={applyingCategoryRules} onClick={applyCategoryRulesToHistory}>{applyingCategoryRules ? "Reorganizando..." : "Reaplicar regras aos lançamentos antigos"}</button>}
             </section>}
             <div className="transaction-filters panel">
-              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} placeholder="Buscar por descrição ou categoria"/></label>
+              <label><Search size={16}/><input value={transactionSearch} onChange={(event)=>setTransactionSearch(event.target.value)} aria-label="Buscar movimentações por descrição ou categoria" placeholder="Buscar por descrição ou categoria"/>{transactionSearch && <button className="search-clear" aria-label="Limpar busca" onClick={()=>setTransactionSearch("")}><X size={16}/></button>}</label>
               <div role="group" aria-label="Filtrar transações">
-                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
+                {[["all","Todas"],["income","Recebimentos"],["expense","Gastos"]].map(([value,label])=><button key={value} aria-pressed={transactionDirection === value} className={transactionDirection === value ? "active" : ""} onClick={()=>setTransactionDirection(value)}>{label}</button>)}
               </div>
               <span>{filteredTransactions.length} encontrados</span>
             </div>
@@ -2506,7 +2518,7 @@ export default function Dashboard() {
                   : account ? `${account.institution_name} / ${account.account_label}` : "Sem conta";
                 return <div className={`transaction ${entry.status === "pending" || entry.pending ? "is-pending" : entry.status === "cancelled" ? "is-cancelled" : ""}`} key={entry.id}><span className="transaction-icon">{entry.movement_type === "transfer" ? "⇄" : entry.direction === "income" ? "↙" : "↗"}</span><div className="transaction-name"><b>{entry.movement_type === "transfer" ? "Transferência entre suas contas" : entry.description}</b><small>{entry.category || "Outros"} · {accountDescription} · {new Date(entry.occurred_at).toLocaleDateString("pt-BR")}</small></div>{entry.movement_type === "transfer" && <span className="transaction-status transfer">transferência</span>}{(entry.status === "pending" || entry.pending) && <span className="transaction-status pending">pendente</span>}<b className={entry.movement_type !== "transfer" && value > 0 ? "value positive" : "value"}>{displayMoney(value)}</b><div className="transaction-actions">{entry.movement_type !== "transfer" && <button onClick={()=>openEntryEditor(entry)} aria-label={`Editar ${entry.description}`}><Pencil size={14}/></button>}<button onClick={()=>deleteEntry(entry)} aria-label={`Excluir ${entry.description}`}><Trash2 size={14}/></button></div></div>
               })}
-              {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state">Nenhuma transação encontrada.</div>}
+              {!dataLoading && filteredTransactions.length === 0 && <div className="empty-state"><b>{transactionSearch || transactionDirection !== "all" ? "Nenhum registro corresponde aos filtros." : "Seu controle começa com o primeiro registro."}</b><p>{transactionSearch || transactionDirection !== "all" ? "Tente outra descrição ou volte a mostrar todas as movimentações." : "Registre uma entrada ou gasto para acompanhar seu mês."}</p>{transactionSearch || transactionDirection !== "all" ? <button className="section-action secondary" onClick={()=>{setTransactionSearch("");setTransactionDirection("all");}}>Limpar filtros</button> : <button className="section-action" onClick={()=>openTransactionWorkspace("entry","expense")}>Registrar meu primeiro gasto</button>}</div>}
             </div>
           </>}
           {active === "Orçamento" && <div className="budget-page">
@@ -2609,7 +2621,7 @@ export default function Dashboard() {
               </section>
             </div>
             {recurringCandidates.length > 0 && <section className="panel recurring-detection">
-              <div className="panel-head"><div><h3>Recorrências encontradas</h3><p>A Konta comparou datas e valores semelhantes. Nada será criado sem sua confirmação.</p></div><Sparkles size={20}/></div>
+              <div className="panel-head"><div><h3>Recorrências encontradas</h3><p>A Desaperta comparou datas e valores semelhantes. Nada será criado sem sua confirmação.</p></div><Sparkles size={20}/></div>
               <div className="recurring-candidate-list">{recurringCandidates.map((candidate)=><article key={`${candidate.merchant}-${candidate.amount}`}>
                 <span><CalendarRange size={18}/></span><div><b>{candidate.title}</b><small>{candidate.occurrences} ocorrências · próxima estimativa {new Date(`${candidate.nextDueDate}T12:00:00`).toLocaleDateString("pt-BR")} · confiança {candidate.confidence}%</small></div><strong>{displayMoney(candidate.amount)}</strong><button type="button" disabled={recurringSaving} onClick={()=>acceptRecurringCandidate(candidate)}>Confirmar mensal</button>
               </article>)}</div>
@@ -2703,19 +2715,20 @@ export default function Dashboard() {
             </div>
           </div>}
           {active === "Pendências" && <div className="action-center-page">
-            <div className="section-toolbar"><div><h2>O que precisa da sua atenção</h2><p>Somente pendências encontradas nos seus dados. A Konta não cria cobranças nem movimentações.</p></div><span className="result-count">{actionCenterItems.length} itens</span></div>
+            <div className="section-toolbar"><div><h2>O que precisa da sua atenção</h2><p>Somente pendências encontradas nos seus dados. A Desaperta não cria cobranças nem movimentações.</p></div><span className="result-count">{actionCenterItems.length} itens</span></div>
             <div className="action-summary-grid"><article className="danger"><small>Em atraso</small><strong>{actionCenterSummary.overdue}</strong><span>Prioridade máxima</span></article><article className="warning"><small>Urgentes</small><strong>{actionCenterSummary.urgent}</strong><span>Vencem logo ou aguardam confirmação</span></article><article><small>Para revisar</small><strong>{actionCenterSummary.review}</strong><span>Saldos e importações</span></article><article className="primary"><small>Compromissos listados</small><strong>{displayMoney(actionCenterSummary.totalAmount)}</strong><span>Parcelas e cobranças desta fila</span></article></div>
             {actionCenterItems.length ? <section className="panel action-center-list">{actionCenterItems.map((item)=><button key={item.id} className={`priority-${item.priority}`} onClick={()=>openActionCenterItem(item)}><span className="action-priority"/><div><b>{item.title}</b><small>{item.description}</small></div>{item.amount !== null && <strong>{displayMoney(item.amount)}</strong>}<em>{item.kind === "account" ? "Conferir" : item.kind === "transaction" ? "Revisar" : "Abrir"}<ChevronRight size={15}/></em></button>)}</section> : <div className="empty-feature"><CheckCircle2 size={38}/><h2>Tudo em ordem</h2><p>Não encontramos vencimentos próximos, atrasos ou dados aguardando revisão.</p></div>}
           </div>}
           {active === "Configurações" && <div className="settings-grid">
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária. HTTPS/TLS protege o tráfego; não oferecemos criptografia ponta a ponta nem criptografia individual de cada campo financeiro neste momento.</p><b>Proteção por usuário ativa</b></div></article>
-            <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA gratuita"}</button></div></article>
+            <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA online"}</button></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
-            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Konta.</p><b>Versão 1.0.0-beta.15</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
-            <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Konta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
+            {Capacitor.isNativePlatform() && <article className="panel settings-card"><Sparkles size={24}/><div><h3>Versão e novidades</h3><p>Consulte as melhorias da versão instalada e saiba o que mudou na Desaperta.</p><b>Versão 1.0.0-beta.15</b><button onClick={()=>window.dispatchEvent(new Event("konta:show-release-notes"))}>Ver o que há de novo</button></div></article>}
+            <article className="panel settings-card"><span className="settings-theme-icon">{theme === "dark" ? <Moon size={24}/> : <Sun size={24}/>}</span><div><h3>Aparência</h3><p>Use a Desaperta com conforto à noite. Sua escolha fica salva neste aparelho.</p><button onClick={()=>setTheme(theme === "dark" ? "light" : "dark")}>{theme === "dark" ? "Usar modo claro" : "Ativar modo noturno"}</button></div></article>
+            <article className="panel settings-card"><LayoutGrid size={24}/><div><h3>Desaperta + Vistall</h3><p>Um controle de gastos criado pela Vistall para ajudar na sua organização pessoal. Não somos banco ou agência bancária e não movimentamos dinheiro.</p><a className="vistall-settings-link" href={VISTALL_URL} target="_blank" rel="noopener noreferrer">Abrir plataforma Vistall <ArrowUpRight size={16}/></a></div></article>
             <article className="panel settings-card"><Fingerprint size={24}/><div><h3>Verificação em duas etapas</h3><p>Use um código temporário do Google Authenticator, Microsoft Authenticator, Authy ou gerenciador compatível. O recurso TOTP é gratuito.</p><b>{mfaEnabled ? "Proteção reforçada ativa" : "Recomendado para dados financeiros"}</b><button disabled={mfaLoading} onClick={mfaEnabled ? disableMfa : startMfaEnrollment}>{mfaLoading ? "Processando…" : mfaEnabled ? "Desativar verificação" : "Ativar gratuitamente"}</button></div></article>
             <article className="panel settings-card"><LockKeyhole size={24}/><div><h3>Segurança da conta</h3><p>Sessões protegidas pelo Supabase Auth, encerramento após 30 minutos sem atividade e saída global quando solicitada.</p><button onClick={logout}>Sair de todos os aparelhos</button></div></article>
             <article className="panel settings-card audit-history-card"><History size={24}/><div><h3>Histórico de segurança</h3><p>Registro somente para leitura das alterações financeiras feitas na sua conta.</p>
@@ -2758,8 +2771,8 @@ export default function Dashboard() {
           <div className="modal-icon"><CheckCircle2 size={23}/></div>
           <p className="eyebrow">CONFERÊNCIA DE SALDO</p>
           <h2>{reconcilingAccount.account_label}</h2>
-          <p className="modal-copy">Compare o valor calculado pela Konta com o saldo que aparece no banco. A diferença ficará registrada; nenhum lançamento artificial será criado.</p>
-          <div className="reconciliation-current"><span><small>Saldo calculado pela Konta</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença encontrada</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
+          <p className="modal-copy">Compare o valor calculado pela Desaperta com o saldo que aparece no banco. A diferença ficará registrada; nenhum lançamento artificial será criado.</p>
+          <div className="reconciliation-current"><span><small>Saldo calculado pela Desaperta</small><strong>{displayMoney(calculatedAccountBalance(reconcilingAccount))}</strong></span><span><small>Diferença encontrada</small><strong className={parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount) === 0 ? "positive" : "negative"}>{displayMoney(parseBrazilianNumber(reconcileBalance) - calculatedAccountBalance(reconcilingAccount))}</strong></span></div>
           <label>Saldo exibido no banco<input inputMode="decimal" value={reconcileBalance} onChange={(event)=>setReconcileBalance(event.target.value)} placeholder="0,00"/></label>
           <label>Observação opcional<input value={reconcileNote} maxLength="240" onChange={(event)=>setReconcileNote(event.target.value)} placeholder="Ex.: conferido pelo aplicativo do banco"/></label>
           {reconciliationInsight && <div className="reconciliation-explanation"><b>Por que pode existir essa diferença?</b>{reconciliationInsight.causes.map((cause)=><p key={cause}>{cause}</p>)}</div>}
@@ -2809,7 +2822,7 @@ export default function Dashboard() {
           <div className="modal-icon danger"><Trash2 size={22}/></div>
           <p className="eyebrow">ZONA DE PERIGO</p>
           <h2>Limpar meus dados?</h2>
-          <p className="modal-copy">Esta ação apaga permanentemente todos os registros financeiros e conversas da Konta. Seu login e perfil não serão excluídos.</p>
+          <p className="modal-copy">Esta ação apaga permanentemente todos os registros financeiros e conversas da Desaperta. Seu login e perfil não serão excluídos.</p>
           <ul className="clear-data-list"><li>Contas e movimentações</li><li>Parcelas, assinaturas e metas</li><li>Orçamentos, renda e importações</li><li>Histórico de conversas com a IA</li></ul>
           <label>Digite <b>LIMPAR</b> para confirmar<input value={clearDataConfirmation} onChange={(event)=>setClearDataConfirmation(event.target.value)} autoComplete="off" placeholder="LIMPAR"/></label>
           <button className="danger-submit" disabled={clearDataSaving || clearDataConfirmation !== "LIMPAR"}>{clearDataSaving ? "Limpando com segurança..." : "Apagar dados permanentemente"}</button>
@@ -2822,9 +2835,9 @@ export default function Dashboard() {
           <button type="button" className="modal-close" disabled={deleteAccountSaving} onClick={()=>setDeleteAccountModal(false)} aria-label="Fechar exclusão de conta"><X size={18}/></button>
           <div className="modal-icon danger"><Trash2 size={22}/></div>
           <p className="eyebrow">EXCLUSÃO DEFINITIVA</p>
-          <h2>Excluir sua conta Konta?</h2>
+          <h2>Excluir sua conta Desaperta?</h2>
           <p className="modal-copy">Seu acesso será encerrado e todos os dados associados serão apagados permanentemente.</p>
-          <ul className="clear-data-list"><li>Login e perfil pessoal</li><li>Contas, movimentações e extratos importados</li><li>Parcelas, assinaturas, metas e orçamentos</li><li>Renda e histórico de conversas com a Konta</li></ul>
+          <ul className="clear-data-list"><li>Login e perfil pessoal</li><li>Contas, movimentações e extratos importados</li><li>Parcelas, assinaturas, metas e orçamentos</li><li>Renda e histórico de conversas com a Desaperta</li></ul>
           <label>Digite <b>EXCLUIR MINHA CONTA</b><input value={deleteAccountConfirmation} onChange={(event)=>setDeleteAccountConfirmation(event.target.value)} autoComplete="off" placeholder="EXCLUIR MINHA CONTA"/></label>
           <label>Confirme sua senha atual<input type="password" value={deleteAccountPassword} onChange={(event)=>setDeleteAccountPassword(event.target.value)} autoComplete="current-password" placeholder="Sua senha"/></label>
           <button className="danger-submit" disabled={deleteAccountSaving || deleteAccountConfirmation !== "EXCLUIR MINHA CONTA" || !deleteAccountPassword}>{deleteAccountSaving ? "Excluindo conta com segurança..." : "Excluir conta permanentemente"}</button>
@@ -2869,30 +2882,30 @@ export default function Dashboard() {
         </form>
       </div>}
 
-      {chat && <div className="chat-overlay" onClick={() => setChat(false)}>
+      {chat && <AccessibleDialog className="chat-overlay" label="Assistente de controle de gastos" onClose={() => setChat(false)}>
         <div className="chat" onClick={(e) => e.stopPropagation()}>
           <div className="chat-header">
-            <div className="bot-avatar"><img src="/konta-mark.png" alt="Konta"/></div>
-            <div><b>Konta</b><small><i/> sua assistente financeira</small></div>
-            <button onClick={() => setChat(false)}><X size={20}/></button>
+            <div className="bot-avatar"><img src="/desaperta-mark.svg" alt="Desaperta"/></div>
+            <div><b>Desaperta</b><small><i/> sua assistente de controle de gastos</small></div>
+            <button aria-label="Fechar assistente" onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">
-            <div className="whatsapp-note">Chat seguro dentro do aplicativo</div>
+            <div className="whatsapp-note">Assistente online para organizar seus registros. Nenhum dinheiro é movimentado.</div>
             {!aiConsent && <div className="ai-consent-card">
               <b>A IA externa está bloqueada</b>
               <p>{AI_CONSENT_NOTICE}</p>
-              <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA gratuita" : "Verificando…"}</button>
-              <small>Registrar gastos e fazer simulações simples continuam locais e não precisam dessa autorização.</small>
+              <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA online" : "Verificando…"}</button>
+              <small>A assistente funciona somente online e precisa desta autorização para analisar mensagens, simulações e pedidos de registro.</small>
             </div>}
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}{m.basis && <em className="ai-basis"><ShieldCheck size={12}/>{m.basis}</em>}<small>Agora</small></div>)}
-            {aiThinking && <div className="bubble ai typing-bubble">Analisando seus dados com segurança…<small>Agora</small></div>}
+            {pendingEntry && <ChatEntryReview entry={pendingEntry} onChange={setPendingEntry} busy={aiThinking} onConfirm={()=>send("sim")} onCancel={()=>send("não")} possibleDuplicate={liveData.transactions.some((entry)=>entry.status !== "cancelled" && entry.direction === pendingEntry.direction && Number(entry.amount) === Number(pendingEntry.amount) && entry.description?.trim().toLocaleLowerCase("pt-BR") === pendingEntry.description.trim().toLocaleLowerCase("pt-BR") && String(entry.occurred_at).slice(0,10) === pendingEntry.occurred_at.slice(0,10))}/>}{aiThinking && <div className="bubble ai typing-bubble">{pendingEntry ? "Salvando seu registro…" : "Analisando seus registros…"}<small>Agora</small></div>}
             <div className="quick-replies">
-              {["Registrar lanche de R$ 25", "Analisar meus gastos", "Simular minha meta"].map(q => <button key={q} disabled={aiThinking} onClick={() => send(q)}>{q}</button>)}
+              {["Resumo do meu mês", "O que vence nos próximos dias?", "Quais são meus gastos recorrentes?", "Como estão minhas metas?", "Registrar lanche de R$ 25", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || dataLoading || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
-          <div className="chat-input"><input value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>e.key==="Enter"&&send()} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
+          <div className="chat-input"><input aria-label="Mensagem para a assistente" enterKeyHint="send" autoComplete="off" value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();send();}}} maxLength={700} placeholder={aiThinking ? "Consultando IA online…" : "Pergunte à IA online..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
         </div>
-      </div>}
+      </AccessibleDialog>}
     </main>
   );
 }

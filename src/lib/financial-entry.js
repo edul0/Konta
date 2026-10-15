@@ -16,7 +16,7 @@ export function parseBrazilianNumber(value) {
 
 export function cleanFinancialDescription(message) {
   const cleaned = String(message || "")
-    .replace(amountPattern, " ")
+    .replace(/r\$\s*\d/i.test(message) ? /r\$\s*(?:\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/i : amountPattern, " ")
     .replace(/\b(hoje|ontem|anteontem)\b/gi, " ")
     .replace(/^\s*(?:por\s+favor[,\s]*)?(?:eu\s+)?(?:quero\s+)?(?:registre|registrar|registra|anote|anotar|adicione|adicionar|lance|lançar|comprei|gastei|paguei|custou|recebi|ganhei|caiu|depositaram)\b\s*/i, "")
     .replace(/^\s*(?:(?:um|uma|o|a)\s+)?(?:despesa|gasto|receita|recebimento|entrada|lançamento)\b\s*/i, "")
@@ -31,6 +31,8 @@ export function cleanFinancialDescription(message) {
 
 export function understandFinancialEntry(message, referenceDate = new Date()) {
   const normalized = normalizeText(message);
+  // Questions and hypothetical purchases must never become record proposals.
+  if (/\?|\b(quanto|qual|quais|como|e se|se eu|posso|sera|simular|simula)\b/.test(normalized)) return null;
   const hasIncomeWord = /\b(recebi|ganhei|caiu|depositaram|salario|renda|receita|recebimento|entrada)\b/.test(normalized);
   const hasExpenseWord = /\b(comprei|gastei|paguei|custou|despesa|gasto|lanche|delivery)\b/.test(normalized);
   const wantsRecord = /\b(registre|registrar|registra|anote|anotar|adicione|adicionar|lance|lancar)\b/.test(normalized);
@@ -38,7 +40,8 @@ export function understandFinancialEntry(message, referenceDate = new Date()) {
   const isExpense = !isIncome && (hasExpenseWord || wantsRecord);
   if (!isIncome && !isExpense) return null;
 
-  const amountMatch = normalized.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
+  const currencyMatch = normalized.match(/r\$\s*(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:[.,]\d{1,2})?)/);
+  const amountMatch = currencyMatch || normalized.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
   const amount = parseBrazilianNumber(amountMatch?.[1]);
   if (amount <= 0) return null;
 
