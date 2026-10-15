@@ -1,8 +1,8 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import AccessibleDialog from "../src/components/AccessibleDialog.jsx";
 import { readAiFailure } from "../src/lib/ai-response.mjs";
 import { authErrorMessage, signupNotice } from "../src/lib/auth-feedback.mjs";
-import { answerLocalQuestion } from "../src/lib/local-assistant.mjs";
+import { ONLINE_AI_PROTOCOL, validateEntryDraft } from "../supabase/functions/financial-ai/ai-contract.mjs";
 import ChatEntryReview from "../src/components/ChatEntryReview.jsx";
 import { App as CapacitorApp } from "@capacitor/app";
 import { Capacitor } from "@capacitor/core";
@@ -10,7 +10,7 @@ import { LocalNotifications } from "@capacitor/local-notifications";
 import { requestPasswordRecovery, supabase } from "../src/lib/supabase";
 import { decodeBankFile, inspectBankFile, parseBankFile, summarizeBankImport } from "../src/lib/bank-import.mjs";
 import { categoryForDescription } from "../src/lib/category-rules.mjs";
-import { parseBrazilianNumber, understandFinancialEntry } from "../src/lib/financial-entry";
+import { parseBrazilianNumber } from "../src/lib/financial-entry";
 import { calculateBalances, simulatePurchase } from "../src/lib/financial-simulation";
 import { buildCreditCardSummary } from "../src/lib/credit-card.mjs";
 import { analyzeBankImport } from "../src/lib/bank-dedup.mjs";
@@ -213,6 +213,7 @@ export default function Dashboard() {
     { from: "ai", text: "Olá! Eu sou a Desaperta. Posso registrar receitas e despesas, explicar seus números e ajudar você a decidir com mais clareza usando somente os dados reais da sua conta." }
   ]);
   const [aiThinking, setAiThinking] = useState(false);
+  const chatRequestInFlight = useRef(false);
   useEffect(() => {
     const heading = document.querySelector(".content > header h1");
     if (!heading) return;
@@ -526,11 +527,20 @@ export default function Dashboard() {
       return;
     }
     setAiConsent(false);
-    setNotice("Acesso da IA externa revogado. Registros e simulações locais continuam funcionando.");
+    setNotice("Autorização da IA revogada. A conversa ficará indisponível até uma nova autorização; você ainda pode usar os formulários do aplicativo.");
   };
 
   const send = async (text = input) => {
-    if (!text.trim() || aiThinking) return;
+    if (typeof text !== "string" || !text.trim() || chatRequestInFlight.current) return;
+    text = text.trim();
+    if (text.length > 700) {
+      setMessages((m) => [...m, { from: "ai", text: "Use até 700 caracteres por mensagem." }]);
+      return;
+    }
+    if (!navigator.onLine) {
+      setMessages((m) => [...m, { from: "ai", text: "A assistente funciona online. Conecte-se à internet para continuar; nenhum registro foi enviado." }]);
+      return;
+    }
     if (dataLoading) {
       setMessages((m) => [...m, { from: "ai", text: "Estou atualizando seus registros. Aguarde um instante antes de perguntar." }]);
       return;
@@ -544,17 +554,19 @@ export default function Dashboard() {
     const answer = text.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "").trim();
     if (pendingEntry) {
       if (/^(sim|s|confirmar|confirma|pode|ok)$/.test(answer)) {
+        let resolvedPendingEntry;
+        try {
+          resolvedPendingEntry = validateEntryDraft({ ...pendingEntry, amount: Number(pendingEntry.amount) });
+        } catch (error) {
+          setMessages((m) => [...m, { from: "ai", text: error.message }]);
+          return;
+        }
+        chatRequestInFlight.current = true;
         setAiThinking(true);
         try {
-        const { data: userData } = await supabase.auth.getUser();
-        const resolvedPendingEntry = {
-          ...pendingEntry,
-          amount: Number(pendingEntry.amount),
-          description: pendingEntry.description.trim(),
-          category: pendingEntry.category.trim()
-        };
-        if (!Number.isFinite(resolvedPendingEntry.amount) || !(resolvedPendingEntry.amount > 0) || !resolvedPendingEntry.description || !resolvedPendingEntry.category || !Number.isFinite(new Date(resolvedPendingEntry.occurred_at).getTime())) {
-          setMessages((m) => [...m, { from: "ai", text: "Confira descrição, valor, categoria e data antes de confirmar." }]);
+        const { data: userData, error: userError } = await supabase.auth.getUser();
+        if (userError || !userData.user) {
+          setMessages((m) => [...m, { from: "ai", text: "Sua sessão expirou. Entre novamente antes de confirmar o registro." }]);
           return;
         }
         const { error } = await supabase.from("transactions").insert({
@@ -572,6 +584,7 @@ export default function Dashboard() {
           setMessages((m) => [...m, { from: "ai", text: "Não recebi a confirmação do registro. Confira suas movimentações antes de tentar novamente." }]);
           setPendingEntry(null);
         } finally {
+          chatRequestInFlight.current = false;
           setAiThinking(false);
         }
         return;
@@ -584,53 +597,15 @@ export default function Dashboard() {
       setMessages((m) => [...m, { from: "ai", text: "Responda “sim” para registrar ou “não” para cancelar." }]);
       return;
     }
-    if (/\b(e se|simula|simular|quanto sobra|quanto vai sobrar)\b/.test(answer) && /\b(gastar|comprar|pagar|parcela)/.test(answer)) {
-      const amountMatch = answer.match(/(?:r\$\s*)?(\d{1,3}(?:\.\d{3})+(?:,\d{1,2})?|\d+(?:,\d{1,2})?|\d+(?:\.\d{1,2})?)/);
-      const installmentMatch = answer.match(/(?:em\s*)?(\d{1,3})\s*(?:x|vezes|parcelas)/);
-      const total = parseBrazilianNumber(amountMatch?.[1]);
-      const count = Math.max(1, Number(installmentMatch?.[1] || 1));
-      const monthlyIncome = Number(incomeProfile?.net_salary || 0);
-      const today = new Date();
-      const monthEnd = new Date(today.getFullYear(), today.getMonth() + 1, 0, 23, 59, 59);
-      const recurringTotal = liveData.obligations.filter((item) =>
-        item.status === "active" && new Date(`${item.next_due_date}T12:00:00`) <= monthEnd
-      ).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const pendingInstallments = liveData.installments.filter((item) => {
-        const due = new Date(`${item.due_date}T12:00:00`);
-        return item.status !== "paid" && due.getMonth() === today.getMonth() && due.getFullYear() === today.getFullYear();
-      }).reduce((sum, item) => sum + Number(item.amount || 0), 0);
-      const currentBalance = calculateBalances(liveData).availableBalance;
-      if (total <= 0) setMessages((m) => [...m, { from: "ai", text: "Diga o valor da compra. Exemplo: “E se eu gastar R$ 1.200 em 6 vezes?”" }]);
-      else {
-        const scenario = simulatePurchase({ currentBalance, purchaseAmount: total, installments: count, pendingCommitments: recurringTotal + pendingInstallments });
-        const installmentValue = scenario.installmentAmount;
-        const remaining = scenario.projectedBalance;
-        const monthlyCapacity = monthlyIncome > 0 ? monthlyIncome - recurringTotal - pendingInstallments - installmentValue : null;
-        setMessages((m) => [...m, { from: "ai", text: `Seu saldo atual cadastrado é ${money(currentBalance)}. ${count > 1 ? `Em ${count}x, cada parcela seria de ${money(installmentValue)}.` : `A compra sairia por ${money(total)}.`} Reservando também ${money(recurringTotal + pendingInstallments)} para compromissos pendentes deste mês, sobrariam aproximadamente ${money(remaining)}. ${monthlyCapacity === null ? "Cadastre sua renda líquida para eu comparar também com sua capacidade mensal." : `Pela sua renda mensal, a folga estimada seria ${money(monthlyCapacity)}.`} ${remaining < 0 ? "Esse cenário deixaria o saldo projetado negativo." : "Gastos variáveis futuros ainda não estão incluídos."}` }]);
-      }
-      return;
-    }
-    const understoodEntry = understandFinancialEntry(text);
-    if (understoodEntry) {
-      understoodEntry.category = categoryForDescription(understoodEntry.description, understoodEntry.category, liveData.rules);
-      setPendingEntry(understoodEntry);
-      const date = new Date(understoodEntry.occurred_at).toLocaleDateString("pt-BR");
-      setMessages((m) => [...m, { from: "ai", text: `Entendi: ${understoodEntry.direction === "income" ? "receita" : "despesa"} de ${money(understoodEntry.amount)}, categoria ${understoodEntry.category}, em ${date}. Posso registrar? Responda “sim” ou “não”.` }]);
-      return;
-    }
-    const localReply = answerLocalQuestion(text, liveData);
-    if (localReply) {
-      setMessages((m) => [...m, { from: "ai", text: localReply.answer, basis: localReply.basis }]);
-      return;
-    }
     const history = messages.slice(-10).map((message) => ({
       role: message.from === "ai" ? "model" : "user",
-      text: message.text
+      text: message.text.slice(0, 500)
     }));
     if (!aiConsent) {
       setMessages((m) => [...m, { from: "ai", text: "Essa pergunta precisa da análise externa do Gemini. Primeiro leia e autorize o processamento no aviso de privacidade do chat. Nenhum dado foi enviado." }]);
       return;
     }
+    chatRequestInFlight.current = true;
     setAiThinking(true);
     try {
       const { data, error } = await supabase.functions.invoke("financial-ai", {
@@ -638,14 +613,31 @@ export default function Dashboard() {
       });
       const failure = error || data?.error ? await readAiFailure(error, data) : null;
       if (failure?.code === "AI_CONSENT_REQUIRED") setAiConsent(false);
-      const reply = failure?.text || data?.answer || "Não encontrei dados suficientes para responder com segurança.";
+      if (failure) {
+        setMessages((m) => [...m, { from: "ai", text: failure.text }]);
+        return;
+      }
+      if (data?.protocolVersion !== ONLINE_AI_PROTOCOL || typeof data.answer !== "string" || !data.answer.trim()) {
+        setMessages((m) => [...m, { from: "ai", text: "O serviço online precisa ser atualizado. A assistente não usará respostas locais. Tente novamente após a atualização do serviço." }]);
+        return;
+      }
+      let draft = null;
+      try {
+        if (!Object.hasOwn(data, "proposedEntry")) throw new Error("Missing draft field");
+        draft = data.proposedEntry === null ? null : validateEntryDraft(data.proposedEntry);
+      } catch {
+        setMessages((m) => [...m, { from: "ai", text: "A IA enviou um registro inválido. Nada foi salvo. Reformule a mensagem e tente novamente." }]);
+        return;
+      }
+      if (draft) setPendingEntry(draft);
       setMessages((m) => [...m, {
-        from: "ai", text: reply,
-        basis: !failure && Array.isArray(data?.basis) ? `${data.analysisType === "exact_calculation" ? "Cálculo pelos registros, sem envio ao Gemini. " : "Análise do Gemini. "}Base consultada em ${new Date(`${data.referenceDate}T12:00:00`).toLocaleDateString("pt-BR")}: ${data.basis.join(" · ")}` : ""
+        from: "ai", text: data.answer,
+        basis: "Análise online pelo Gemini, com os registros consultados no servidor."
       }]);
     } catch {
       setMessages((m) => [...m, { from: "ai", text: "Perdi a conexão durante a análise. Confira sua internet e tente de novo." }]);
     } finally {
+      chatRequestInFlight.current = false;
       setAiThinking(false);
     }
   };
@@ -2730,7 +2722,7 @@ export default function Dashboard() {
           {active === "Configurações" && <div className="settings-grid">
             <article className="panel settings-card profile-settings"><Fingerprint size={24}/><div><h3>Meu perfil</h3><p>Este nome aparece somente na sua área autenticada.</p><input value={profileName} onChange={(event)=>setProfileName(event.target.value)} maxLength="120"/><button onClick={saveUserProfile} disabled={profileSaving}>{profileSaving ? "Salvando..." : "Salvar perfil"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Privacidade</h3><p>Seus registros usam acesso individual no banco. O aplicativo não solicita senha bancária. HTTPS/TLS protege o tráfego; não oferecemos criptografia ponta a ponta nem criptografia individual de cada campo financeiro neste momento.</p><b>Proteção por usuário ativa</b></div></article>
-            <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA gratuita"}</button></div></article>
+            <article className="panel settings-card"><Bot size={24}/><div><h3>IA externa e seus dados</h3><p>{AI_CONSENT_NOTICE}</p><b>{aiConsent ? "Autorização ativa" : aiConsentLoaded ? "Nenhum dado será enviado sem autorização" : "Verificando autorização…"}</b><button disabled={!aiConsentLoaded || aiConsentSaving} onClick={aiConsent ? revokeAiConsent : grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsent ? "Revogar acesso da IA" : "Autorizar IA online"}</button></div></article>
             <article className="panel settings-card"><CircleDollarSign size={24}/><div><h3>Renda e benefícios</h3><p>Atualize salário, transporte e benefícios sempre que sua rotina mudar.</p><button onClick={()=>setActive("Renda")}>Editar minha renda</button></div></article>
             <article className="panel settings-card"><Bell size={24}/><div><h3>Avisos importantes</h3><p>{Capacitor.isNativePlatform() ? "Receba alertas de vencimentos, parcelas atrasadas e limites do orçamento." : "Consulte vencimentos, atrasos e limites pela central do sino."}</p><button onClick={enableNotifications}>{Capacitor.isNativePlatform() && notificationPermission === "granted" ? "Reprogramar avisos" : Capacitor.isNativePlatform() ? "Ativar notificações" : "Abrir central de avisos"}</button></div></article>
             <article className="panel settings-card"><ShieldCheck size={24}/><div><h3>Diagnóstico técnico privado</h3><p>Erros são registrados apenas com código, área, plataforma e versão. Nunca enviamos saldo, valor, descrição, extrato, e-mail ou senha.</p><b>Monitoramento seguro ativo</b></div></article>
@@ -2898,12 +2890,12 @@ export default function Dashboard() {
             <button aria-label="Fechar assistente" onClick={() => setChat(false)}><X size={20}/></button>
           </div>
           <div className="chat-body">
-            <div className="whatsapp-note">Ajuda para organizar seus registros. Sem acesso ou movimentação bancária.</div>
+            <div className="whatsapp-note">Assistente online para organizar seus registros. Nenhum dinheiro é movimentado.</div>
             {!aiConsent && <div className="ai-consent-card">
               <b>A IA externa está bloqueada</b>
               <p>{AI_CONSENT_NOTICE}</p>
-              <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA gratuita" : "Verificando…"}</button>
-              <small>Registros, consultas de gastos por período e simulações simples funcionam sem enviar dados ao Gemini.</small>
+              <button disabled={!aiConsentLoaded || aiConsentSaving} onClick={grantAiConsent}>{aiConsentSaving ? "Salvando…" : aiConsentLoaded ? "Li e autorizo a IA online" : "Verificando…"}</button>
+              <small>A assistente funciona somente online e precisa desta autorização para analisar mensagens, simulações e pedidos de registro.</small>
             </div>}
             {messages.map((m, i) => <div key={i} className={`bubble ${m.from}`}>{m.text}{m.basis && <em className="ai-basis"><ShieldCheck size={12}/>{m.basis}</em>}<small>Agora</small></div>)}
             {pendingEntry && <ChatEntryReview entry={pendingEntry} onChange={setPendingEntry} busy={aiThinking} onConfirm={()=>send("sim")} onCancel={()=>send("não")} possibleDuplicate={liveData.transactions.some((entry)=>entry.status !== "cancelled" && entry.direction === pendingEntry.direction && Number(entry.amount) === Number(pendingEntry.amount) && entry.description?.trim().toLocaleLowerCase("pt-BR") === pendingEntry.description.trim().toLocaleLowerCase("pt-BR") && String(entry.occurred_at).slice(0,10) === pendingEntry.occurred_at.slice(0,10))}/>}{aiThinking && <div className="bubble ai typing-bubble">{pendingEntry ? "Salvando seu registro…" : "Analisando seus registros…"}<small>Agora</small></div>}
@@ -2911,7 +2903,7 @@ export default function Dashboard() {
               {["Resumo do meu mês", "O que vence nos próximos dias?", "Quais são meus gastos recorrentes?", "Como estão minhas metas?", "Registrar lanche de R$ 25", "E se eu gastar R$ 600?"].map(q => <button key={q} disabled={aiThinking || dataLoading || Boolean(pendingEntry)} onClick={() => send(q)}>{q}</button>)}
             </div>
           </div>
-          <div className="chat-input"><input aria-label="Mensagem para a assistente" enterKeyHint="send" autoComplete="off" value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();send();}}} placeholder={aiThinking ? "Analisando…" : "Pergunte sobre suas finanças..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
+          <div className="chat-input"><input aria-label="Mensagem para a assistente" enterKeyHint="send" autoComplete="off" value={input} disabled={aiThinking} onChange={e=>setInput(e.target.value)} onKeyDown={e=>{if(e.key==="Enter" && !e.nativeEvent.isComposing){e.preventDefault();send();}}} maxLength={700} placeholder={aiThinking ? "Consultando IA online…" : "Pergunte à IA online..."}/><button disabled={aiThinking || !input.trim()} onClick={()=>send()} aria-label="Enviar mensagem"><Send size={18}/></button></div>
         </div>
       </AccessibleDialog>}
     </main>
